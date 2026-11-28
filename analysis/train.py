@@ -10,7 +10,7 @@ def calibrate(capdir):
     llr, _ = model.train()
     return {
         "version": 1, "made": time.strftime("%Y-%m-%d %H:%M"),
-        "range": frames.pad_range(capdir),            # x0, x1, y0, y1 that a finger really reaches
+        "range": frames.pad_range(capdir),            # x0, x1, y0, y1 as the pad reports it
         "hmm": {"count": [llr[0][k] for k in (1, 2, 3)], "pb": model.PB,
                 "press": [llr[1][i] for i in range(len(model.PB))],
                 "slot": [llr[2][k] for k in ("none", "first", "near", "far")]},

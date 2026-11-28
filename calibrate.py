@@ -39,8 +39,9 @@ SETS = {
  ],
 }
 
-# Tasks that must reach every part of the pad: the screen shows a live map of the pad (grey = not visited yet,
-# yellow = a little, green = enough), and the task goes on until 90 % is green, at most 3 times its time.
+# Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
+# full range the pad reports (grey = not visited yet, yellow = a little, green = enough). It is a guide
+# only. Cells that no finger can reach stay grey.
 COVER = {"one_move", "area_normal", "area_light", "area_hover", "area_taps", "area_two"}
 GX, GY, ENOUGH = 10, 7, 6
 
@@ -89,9 +90,7 @@ def record(steps, capdir, user, name=None):
              "Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n"
              "Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop.")
         if wait_key() == "quit": raise KeyboardInterrupt
-        # How far a finger really reaches is learned on the way, from every position seen so far (a pad can
-        # claim a larger range than a finger can reach; then the map could never turn green).
-        seen_pts = []           # touching positions of all tasks of this run
+        ai = dict(dev.capabilities(absinfo=True)[3]); rng = (ai[0].min, ai[0].max, ai[1].min, ai[1].max)   # as the pad reports it
         i = 0
         while i < len(steps):
             name, secs, big, small = steps[i]
@@ -105,31 +104,18 @@ def record(steps, capdir, user, name=None):
             while dev.read_one() is not None: pass           # drop what came in before the start
             # 2) the clock starts when the finger reaches the pad (for the hover task: comes near it)
             show("green", "GO:  " + big, small + "\n\nThe %d seconds start when you touch the pad." % secs)
-            cover = name in COVER; cells = [0] * (GX * GY); px = py = pz = 0; touching = False; pts = []
+            cover = name in COVER; cells = [0] * (GX * GY); px = py = pz = 0; touching = False
             def cov_line():
-                # the map is redrawn from the points: when the finger reaches further out, the map grows
-                if not cover: return ""
-                allp = seen_pts + pts
-                if len(allp) < 20: return "\n@cov %d %d %s" % (GX, GY, "0" * (GX * GY))
-                xs = sorted(p[0] for p in allp); ys = sorted(p[1] for p in allp); q = lambda v, f: v[int(f * (len(v) - 1))]
-                x0, x1, y0, y1 = q(xs, 0.005), q(xs, 0.995), q(ys, 0.005), q(ys, 0.995)
-                for k in range(len(cells)): cells[k] = 0
-                for x, y in pts:
-                    cells[max(0, min(GY - 1, (y - y0) * GY // max(1, y1 - y0))) * GX + max(0, min(GX - 1, (x - x0) * GX // max(1, x1 - x0)))] += 1
-                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells))
-            if cover: show("green", "GO:  " + big, small + "\n\nGrey = not visited yet. Go right out to the edges: the map grows with how far you reach. Make it all green.\nIt starts when you touch the pad." + cov_line())
+                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
+            if cover: show("green", "GO:  " + big, small + "\n\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad." + cov_line())
             select.select([dev.fd], [], [])
             t0 = time.monotonic(); n = 0
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
-                f.write("# step=%s ac=%s secs=%d\n" % (name, ac, secs))
+                f.write("# step=%s ac=%s secs=%d range=%d,%d,%d,%d\n" % ((name, ac, secs) + rng))
                 while True:
                     left = secs - (time.monotonic() - t0)
-                    done = 100 * sum(c >= ENOUGH for c in cells) // len(cells)
-                    if left <= 0 and (not cover or done >= 90 or left <= -2 * secs): break
-                    if cover:
-                        note = "%d seconds left" % int(left + 1) if left > 0 else "Time is up, but the map is not green yet: fill the grey and yellow areas"
-                        show("green", "RECORDING:  " + big, small + "\n%d %% of the pad covered.  %s" % (done, note) + cov_line())
-                    else: show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1))
+                    if left <= 0: break
+                    show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1) + cov_line())
                     r, _, _ = select.select([dev.fd], [], [], 0.2)
                     if r:
                         for ev in dev.read():
@@ -138,9 +124,9 @@ def record(steps, capdir, user, name=None):
                             elif ev.type == 3 and ev.code == 1: py = ev.value
                             elif ev.type == 3 and ev.code == 24: pz = ev.value
                             elif ev.type == 1 and ev.code == 330: touching = bool(ev.value)
-                            elif ev.type == 0 and ev.code == 0 and touching and pz > 0 and (px or py): pts.append((px, py))
+                            elif ev.type == 0 and ev.code == 0 and touching and pz > 0:
+                                cells[max(0, min(GY - 1, (py - rng[2]) * GY // max(1, rng[3] - rng[2] + 1))) * GX + max(0, min(GX - 1, (px - rng[0]) * GX // max(1, rng[1] - rng[0] + 1)))] += 1
             print("recorded %-14s %6d events" % (name, n), flush=True)
-            seen_pts += pts[::3]
             show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
             wait_key(0)                                       # forget keys pressed during the task
             i += 1

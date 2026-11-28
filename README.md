@@ -68,10 +68,9 @@ sudo python3 calibrate.py
 ```
 
 It shows 17 short tasks fullscreen (about 8 minutes). It finds the touchpad by what it can do, not by its
-name, and it learns how far a finger really reaches from the positions it sees; nothing about the pad's
-size is fixed in the code. Each task waits until you press SPACE and turns green;
-the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that must
-reach the whole pad show a live map of it, and go on until the map is green. The recordings go to
+name, and takes the pad's size from what the pad reports; nothing about it is fixed in the code. Each task waits until you press SPACE and turns green;
+the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that should
+reach the whole pad show a live map of where the finger has been (cells no finger can reach stay grey). The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
 It then opens `/var/lib/tpfilter/report.html`: heatmaps of the pressure over the pad, the pressure curves

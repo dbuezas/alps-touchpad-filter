@@ -38,21 +38,21 @@ def load(name):
     return out
 
 def pad_range(capdir=None):
-    """The part of the pad's coordinate range that a finger really reaches: (x0, x1, y0, y1), or None.
-    Measured, not assumed: from the positions in every recording in the folder."""
+    """The coordinate range of the pad as the pad itself reports it: (x0, x1, y0, y1). calibrate.py writes it
+    into the first line of each recording; for recordings without it, the extremes seen in the data."""
     import frames as _self
-    old = _self.CAP
-    if capdir: _self.CAP = capdir
-    try:
-        names = sorted(f[:-4] for f in os.listdir(_self.CAP) if f.endswith(".csv")) if os.path.isdir(_self.CAP) else []
-        xs = []; ys = []
-        for n in names:
-            for f in load(n):
-                if f["touch"] and f["p"] >= 60: xs.append(f["x"]); ys.append(f["y"])
-        if len(xs) < 200: return None
-        xs.sort(); ys.sort(); q = lambda a, p: a[int(p * (len(a) - 1))]
-        return q(xs, 0.005), q(xs, 0.995), q(ys, 0.005), q(ys, 0.995)
-    finally: _self.CAP = old
+    d = capdir or _self.CAP
+    names = sorted(f for f in os.listdir(d) if f.endswith(".csv")) if os.path.isdir(d) else []
+    for n in names:
+        head = open(os.path.join(d, n)).readline()
+        if "range=" in head: return tuple(int(v) for v in head.split("range=")[1].split()[0].split(","))
+    xs = []; ys = []
+    for n in names:
+        for row in csv.reader(open(os.path.join(d, n))):
+            if row[0].startswith("#") or row[1] != "3": continue
+            if row[2] == "0": xs.append(int(row[3]))
+            elif row[2] == "1": ys.append(int(row[3]))
+    return (min(xs), max(xs), min(ys), max(ys)) if xs and ys else None
 
 def runs(fr, pred):
     """maximal runs of consecutive frames where pred(frame) is true -> list of (i0, i1) inclusive"""

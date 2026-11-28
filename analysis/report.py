@@ -6,7 +6,7 @@ import html, math, os, statistics as S, sys
 import frames, model
 
 GX, GY = 10, 7          # heatmap cells across the pad
-RNG = [0, 2000, 0, 1400]   # the range a finger really reaches; write() replaces it with the measured one
+RNG = [0, 1, 0, 1]   # the pad's coordinate range; write() sets it
 
 def have(name): return os.path.exists(os.path.join(frames.CAP, name + ".csv"))
 def load_all(names): return [f for n in names if have(n) for f in frames.load(n)]
@@ -76,7 +76,7 @@ def write(capdir, cal, out):
     t1 = lambda f: f["touch"] and f["p"] >= 60
     P = ['<!doctype html><meta charset="utf-8"><title>Touchpad calibration</title><style>body{font:15px/1.45 system-ui,sans-serif;max-width:1180px;margin:24px auto;padding:0 16px;color:#222;background:#fafafa}'
          'figure{display:inline-block;vertical-align:top;margin:10px 14px 18px 0}figcaption{font-size:13px;color:#444;max-width:520px;margin-bottom:6px}h2{margin-top:34px;border-bottom:1px solid #ccc}svg{background:#fff;border:1px solid #ddd}</style>',
-         '<h1>Touchpad calibration report</h1><p>Made %s from the recordings in <code>%s</code>. The pad is drawn as you see it from above; numbers are the pad\'s pressure value (0-127). Measured reach of a finger: x %d-%d, y %d-%d.</p>' % ((html.escape(cal.get("made", "?")), html.escape(capdir)) + tuple(RNG))]
+         '<h1>Touchpad calibration report</h1><p>Made %s from the recordings in <code>%s</code>. The pad is drawn as you see it from above; numbers are the pad\'s pressure value (0-127). The maps cover the full range the pad reports (x %d-%d, y %d-%d); cells that no finger can reach stay grey.</p>' % ((html.escape(cal.get("made", "?")), html.escape(capdir)) + tuple(RNG))]
     # --- 1) pressure over the pad ---
     P.append("<h2>1. Pressure in each area of the pad</h2><p>If these maps are not even, the pad is more sensitive in some places than in others. Grey cells had too few samples.</p>")
     g_one = grid(one, lambda f: t1(f) and f["n"] == 1, pct(0.5)); P.append(heat("One finger, normal pressure", "median pressure", g_one, 95, 125))
