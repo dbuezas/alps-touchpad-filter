@@ -58,11 +58,11 @@ WEIGHT = 0.045       # s: how far the scroll runs behind the fingers (more = sof
 V_MIN_R = 150          # units/s (averaged): slower than this is "still", no prediction (else noise would tremble)
 # Mac-style scrolling:
 #  - acceleration: slow fingers scroll slowly and exactly, a fast swipe scrolls much farther than the fingers move
-ACC_SLOW, ACC_FAST = 0.6, 3.0     # scroll gain at slow and at fast finger speed
+ACC_SLOW, ACC_FAST = 0.42, 2.1     # scroll gain at slow and at fast finger speed
 ACC_V0_R, ACC_V1_R = 435.0, 8700.0   # finger speed (units/s) where the gain starts to rise / reaches ACC_FAST
 ACC_EXP = 1.3
 #  - momentum: after a fast swipe the page glides on and slows down; a new touch stops it
-COAST_START_R = 500    # output units/s needed at lift to start gliding
+COAST_START_R = 350    # output units/s needed at lift to start gliding
 COAST_STOP_R = 60      # glide ends below this speed
 GLIDE_WAIT = 0.30    # s: the fingers may take this long to leave the pad after the last good report of the swipe
 COAST_TAU = 0.35     # s: the glide speed falls to 37 % in this time
