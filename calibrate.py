@@ -112,14 +112,18 @@ def record(steps, capdir, user, name=None, only=None):
             cover = name in COVER; cells = [0] * (GX * GY); px = py = pz = 0; touching = False
             def cov_line():
                 return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
-            if cover: show("green", "GO:  " + big, small + "\n\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad." + cov_line())
+            if cover: show("green", "GO:  " + big, small + "\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad. Press SPACE when you are done." + cov_line())
             select.select([dev.fd], [], [])
-            t0 = time.monotonic(); n = 0; phase = -1
+            t0 = time.monotonic(); n = 0; phase = -1; again = False
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
                 f.write("# step=%s ac=%s secs=%d range=%d,%d,%d,%d\n" % ((name, ac, secs) + rng))
                 while True:
                     left = secs - (time.monotonic() - t0)
                     if left <= 0: break
+                    k_ = wait_key(0)                         # SPACE = I am done with this task; R = start it again
+                    if k_ == "quit": raise KeyboardInterrupt
+                    if k_ == "redo": again = True; break
+                    if k_ == "go" and time.monotonic() - t0 > 2: break
                     guide = GUIDE.get(name)
                     if guide:
                         # which step of the cycle are we in, and how long is left of it
@@ -128,8 +132,8 @@ def record(steps, capdir, user, name=None, only=None):
                         if k != phase:
                             phase = k; f.write("#phase %.6f %s\n" % (time.time(), guide[k][0] or "-"))
                         count = "   %d" % int(guide[k][1] - e_ + 1) if guide[k][1] >= 2 else ""
-                        show("green" if guide[k][0] else "", guide[k][0] + count, big + "\n" + small + "\n\n%d seconds left" % int(left + 1) + cov_line())
-                    else: show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1) + cov_line())
+                        show("green" if guide[k][0] else "", guide[k][0] + count, big + "\n" + small + "\n%d seconds left.   SPACE = I am done.   R = start this task again." % int(left + 1) + cov_line())
+                    else: show("green", "RECORDING:  " + big, small + "\n%d seconds left.   SPACE = I am done.   R = start this task again." % int(left + 1) + cov_line())
                     r, _, _ = select.select([dev.fd], [], [], 0.05)
                     if r:
                         for ev in dev.read():
@@ -140,6 +144,7 @@ def record(steps, capdir, user, name=None, only=None):
                             elif ev.type == 1 and ev.code == 330: touching = bool(ev.value)
                             elif ev.type == 0 and ev.code == 0 and touching and pz > 0:
                                 cells[max(0, min(GY - 1, (py - rng[2]) * GY // max(1, rng[3] - rng[2] + 1))) * GX + max(0, min(GX - 1, (px - rng[0]) * GX // max(1, rng[1] - rng[0] + 1)))] += 1
+            if again: continue
             print("recorded %-14s %6d events" % (name, n), flush=True)
             show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
             wait_key(0)                                       # forget keys pressed during the task
