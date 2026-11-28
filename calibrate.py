@@ -8,7 +8,8 @@
 It shows each task fullscreen and waits: press SPACE when you have read it, the screen turns GREEN, and the
 recording starts when you touch the pad (R repeats the task before, Esc stops). It records the raw pad for
 each task into /var/lib/tpfilter/captures, learns the model from all recordings found there, writes
-/etc/tpfilter/calibration.json and restarts the filter, which reads that file at start.
+/etc/tpfilter/calibration.json and restarts the filter, which reads that file at start. Then it opens
+/var/lib/tpfilter/report.html: heatmaps and curves of what it found.
 The filter is stopped while this runs, so the pointer acts strange during the recording."""
 import argparse, os, pwd, subprocess, sys, time, select
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,6 +116,7 @@ if __name__ == "__main__":
     ap.add_argument("--out", default="/etc/tpfilter/calibration.json")
     ap.add_argument("--user", help="the desktop user (default: the one who ran sudo)")
     ap.add_argument("--train-only", action="store_true")
+    ap.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
     a = ap.parse_args()
     if os.geteuid() != 0: sys.exit("run this as root (sudo)")
     try:
@@ -131,6 +133,16 @@ if __name__ == "__main__":
           import json
           with open(a.out, "w") as f: json.dump(cal, f, indent=1)
           print("wrote", a.out)
+          # a page that shows what was found: heatmaps of the pad, curves, the model at work
+          import report
+          rep_path = os.path.join(os.path.dirname(a.dir.rstrip("/")), "report.html")
+          report.write(a.dir, cal, rep_path); os.chmod(rep_path, 0o644)
+          print("wrote", rep_path)
+          if not a.no_open:
+              u = desktop_user(a.user)
+              subprocess.Popen(["sudo", "-u", u.pw_name, "env", "DISPLAY=:0", "XAUTHORITY=%s/.Xauthority" % u.pw_dir,
+                                "XDG_RUNTIME_DIR=/run/user/%d" % u.pw_uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % u.pw_uid,
+                                "xdg-open", rep_path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
       except KeyboardInterrupt: print("stopped: nothing was learned, the old calibration stays")
     finally:
         subprocess.run(["systemctl", "restart", "tpfilter"])

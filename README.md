@@ -71,6 +71,8 @@ It shows 17 short tasks fullscreen (about 8 minutes). Each task waits until you 
 the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
+It then opens `/var/lib/tpfilter/report.html`: heatmaps of the pressure over the pad, the pressure curves
+of one finger, two fingers and a near finger, what the model learned, and the model at work on a recording.
 `--set area` runs only the whole-pad tasks, `--train-only` learns again from the recordings already made.
 
 ## Install
