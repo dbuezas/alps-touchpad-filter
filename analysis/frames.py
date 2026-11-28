@@ -54,6 +54,13 @@ def pad_range(capdir=None):
             elif row[2] == "1": ys.append(int(row[3]))
     return (min(xs), max(xs), min(ys), max(ys)) if xs and ys else None
 
+def group(*kinds):
+    """Names of all recordings of these kinds in the folder. A kind can have several sessions:
+    "taps" (the newest) and "taps.1", "taps.2" ... (older ones, kept so that nothing learned is lost)."""
+    import frames as _self
+    have = sorted(f[:-4] for f in os.listdir(_self.CAP) if f.endswith(".csv")) if os.path.isdir(_self.CAP) else []
+    return [n for n in have if n.split(".")[0] in kinds]
+
 def phases(name):
     """The guided steps of a recording: list of (time in s from the first event, text). Empty if not guided."""
     import frames as _self

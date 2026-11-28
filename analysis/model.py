@@ -29,11 +29,12 @@ def trim(fr, cut=0.15):
         for i in range(a, b + 1):
             keep[i] = fr[i]["t"] - fr[a]["t"] > cut and fr[b]["t"] - fr[i]["t"] > cut
     return [f for f, k in zip(fr, keep) if k]
-ONE = ["one_normal", "one_strokes", "taps"]; TWO = ["two_still", "two_slow"]
+ONE = ["one_normal", "one_strokes", "taps"]      # kinds of recordings with one finger only
+TWO = ["two_still", "two_slow", "two_side"]      # kinds with two fingers on the pad (the ends of each touch are cut off)
 def train():
     cnt = {1: [collections.Counter() for _ in range(3)], 2: [collections.Counter() for _ in range(3)]}
     for lab, names in ((1, ONE), (2, TWO)):
-        for nm in names:
+        for nm in group(*names):
             for _, ft in feats(trim(load(nm))):
                 for k in range(3): cnt[lab][k][ft[k]] += 1
     vals = [[1, 2, 3], list(range(len(PB))), ["none", "first", "near", "far"]]
