@@ -1,0 +1,15 @@
+# Sony VAIO ALPS touchpad: the pointer jumped when the finger was lifted (pressure fades while the
+# contact point drifts). End the touch earlier: begin above 95, end below 90 (normal touch 100-126, lift fades 90->70 while drifting) (pressure range 0-127).
+[Sony VAIO ALPS lift jitter]
+MatchUdevType=touchpad
+MatchName=AlpsPS/2 ALPS GlidePoint
+AttrPressureRange=95:90
+# This pad reports ghost 2nd/3rd fingers for 20-40 ms at random places (recorded 2026-11-28): the pointer
+# froze and taps became right clicks. Treat it as a one-finger pad. Scrolling is on the right edge instead.
+AttrEventCode=-BTN_TOOL_DOUBLETAP;-BTN_TOOL_TRIPLETAP;-BTN_TOOL_QUADTAP;-ABS_MT_SLOT;-ABS_MT_POSITION_X;-ABS_MT_POSITION_Y;-ABS_MT_TRACKING_ID
+
+# The virtual pad made by /usr/local/sbin/tpfilter.py (same lift-jitter fix as the real pad).
+[Sony VAIO ALPS filtered]
+MatchUdevType=touchpad
+MatchName=ALPS GlidePoint filtered
+AttrPressureRange=95:90
