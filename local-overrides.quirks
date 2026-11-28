@@ -11,5 +11,5 @@ AttrEventCode=-BTN_TOOL_DOUBLETAP;-BTN_TOOL_TRIPLETAP;-BTN_TOOL_QUADTAP;-ABS_MT_
 # The virtual pad made by /usr/local/sbin/tpfilter.py (same lift-jitter fix as the real pad).
 [Sony VAIO ALPS filtered]
 MatchUdevType=touchpad
-MatchName=ALPS GlidePoint filtered
+MatchName=*ALPS GlidePoint filtered
 AttrPressureRange=95:90

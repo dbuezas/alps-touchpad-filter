@@ -67,8 +67,9 @@ on the laptop, with the desktop open and the charger plugged in:
 sudo python3 calibrate.py
 ```
 
-It shows 18 short tasks fullscreen (about 9 minutes). The first one (a finger run along the edges) measures
-how far the pad really reaches; nothing about the pad's size is fixed in the code. Each task waits until you press SPACE and turns green;
+It shows 17 short tasks fullscreen (about 8 minutes). It finds the touchpad by what it can do, not by its
+name, and it learns how far a finger really reaches from the positions it sees; nothing about the pad's
+size is fixed in the code. Each task waits until you press SPACE and turns green;
 the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that must
 reach the whole pad show a live map of it, and go on until the map is green. The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
@@ -101,8 +102,10 @@ where it comes from. Restart with `systemctl restart tpfilter`.
 
 ## Limits
 
-- Made for one device: input name `AlpsPS/2 ALPS GlidePoint`, 2000 x 1400 units, pressure 0-127.
-  Other ALPS v3 pads may work after changing `SRC_NAME` and the pressure numbers.
+- Made for one kind of pad: it reports one position, a pressure of 0-127 and a finger count (ALPS v3
+  "semi-multitouch"). The filter takes the first touchpad it finds, and `calibrate.py` learns the finger
+  model on it, but the pressure numbers at the top of `tpfilter.py` are from my pad. On a real
+  multi-touch pad this filter would make things worse: it passes on one position only.
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
 - No pinch or three-finger gestures: the pad cannot report them reliably.
 - Tested on Linux Mint 22.3 (Xorg, libinput 1.25, kernel 7.0).

@@ -39,14 +39,12 @@ def load(name):
 
 def pad_range(capdir=None):
     """The part of the pad's coordinate range that a finger really reaches: (x0, x1, y0, y1), or None.
-    Measured, not assumed: from the 'edges' recording (a finger run along all four edges) when there is one,
-    else from every recording in the folder."""
+    Measured, not assumed: from the positions in every recording in the folder."""
     import frames as _self
     old = _self.CAP
     if capdir: _self.CAP = capdir
     try:
-        names = ["edges"] if os.path.exists(os.path.join(_self.CAP, "edges.csv")) else \
-                sorted(f[:-4] for f in os.listdir(_self.CAP) if f.endswith(".csv")) if os.path.isdir(_self.CAP) else []
+        names = sorted(f[:-4] for f in os.listdir(_self.CAP) if f.endswith(".csv")) if os.path.isdir(_self.CAP) else []
         xs = []; ys = []
         for n in names:
             for f in load(n):

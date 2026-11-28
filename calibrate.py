@@ -13,11 +13,8 @@ each task into /var/lib/tpfilter/captures, learns the model from all recordings 
 The filter is stopped while this runs, so the pointer acts strange during the recording."""
 import argparse, os, pwd, subprocess, sys, time, select
 HERE = os.path.dirname(os.path.abspath(__file__))
-PAD = "AlpsPS/2 ALPS GlidePoint"
 SETS = {
  "basic": [
-  ("edges", 20, "ONE finger: run it along the EDGES of the pad, round and round",
-   "Follow the outer border: top, right, bottom, left. This measures how far the pad reaches. Several rounds."),
   ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Press as you do in everyday use. Never lift the finger."),
   ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
   ("hover", 20, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
@@ -54,9 +51,9 @@ def desktop_user(name):
         if d.isdigit() and int(d) >= 1000: return pwd.getpwuid(int(d))
     sys.exit("no desktop user found: use --user NAME")
 
-def record(steps, capdir, user):
+def record(steps, capdir, user, name=None):
     import evdev
-    sys.path.insert(0, os.path.join(HERE, "analysis")); import frames
+    sys.path.insert(0, HERE)
     os.makedirs(capdir, exist_ok=True); os.makedirs("/tmp/tpcap", exist_ok=True); os.chmod("/tmp/tpcap", 0o755)
     def show(colour, big, small=""):
         with open("/tmp/tpcap/step.tmp", "w") as f: f.write("%s\n%s\n%s" % (colour, big, small))
@@ -81,8 +78,10 @@ def record(steps, capdir, user):
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["systemctl", "stop", "tpfilter"]); time.sleep(1)
     try:
-        dev = next((d for d in map(evdev.InputDevice, evdev.list_devices()) if d.name == PAD), None)
-        if dev is None: sys.exit("touchpad '%s' not found" % PAD)
+        import tpfilter
+        dev = tpfilter.find(name)
+        if dev is None: sys.exit("no touchpad found (use --device NAME; see: libinput list-devices)")
+        print("touchpad:", dev.name, flush=True)
         ac = open("/sys/class/power_supply/AC/online").read().strip() if os.path.exists("/sys/class/power_supply/AC/online") else "?"
         show("", "Touchpad calibration: %d short tasks" % len(steps),
              "You need:\n- the charger plugged in (that is when the pad is at its worst)\n"
@@ -90,9 +89,9 @@ def record(steps, capdir, user):
              "Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n"
              "Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop.")
         if wait_key() == "quit": raise KeyboardInterrupt
-        # the range a finger really reaches: measured by the "edges" task (or by earlier recordings);
-        # until then, the range the pad claims
-        ai = dict(dev.capabilities(absinfo=True)[3]); rng = frames.pad_range(capdir) or (ai[0].min, ai[0].max, ai[1].min, ai[1].max)
+        # How far a finger really reaches is learned on the way, from every position seen so far (a pad can
+        # claim a larger range than a finger can reach; then the map could never turn green).
+        seen_pts = []           # touching positions of all tasks of this run
         i = 0
         while i < len(steps):
             name, secs, big, small = steps[i]
@@ -106,10 +105,19 @@ def record(steps, capdir, user):
             while dev.read_one() is not None: pass           # drop what came in before the start
             # 2) the clock starts when the finger reaches the pad (for the hover task: comes near it)
             show("green", "GO:  " + big, small + "\n\nThe %d seconds start when you touch the pad." % secs)
-            cover = name in COVER; cells = [0] * (GX * GY); px = py = 0; touching = False
+            cover = name in COVER; cells = [0] * (GX * GY); px = py = pz = 0; touching = False; pts = []
             def cov_line():
-                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
-            if cover: show("green", "GO:  " + big, small + "\n\nGrey = not visited yet. Make the whole map green. It starts when you touch the pad." + cov_line())
+                # the map is redrawn from the points: when the finger reaches further out, the map grows
+                if not cover: return ""
+                allp = seen_pts + pts
+                if len(allp) < 20: return "\n@cov %d %d %s" % (GX, GY, "0" * (GX * GY))
+                xs = sorted(p[0] for p in allp); ys = sorted(p[1] for p in allp); q = lambda v, f: v[int(f * (len(v) - 1))]
+                x0, x1, y0, y1 = q(xs, 0.005), q(xs, 0.995), q(ys, 0.005), q(ys, 0.995)
+                for k in range(len(cells)): cells[k] = 0
+                for x, y in pts:
+                    cells[max(0, min(GY - 1, (y - y0) * GY // max(1, y1 - y0))) * GX + max(0, min(GX - 1, (x - x0) * GX // max(1, x1 - x0)))] += 1
+                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells))
+            if cover: show("green", "GO:  " + big, small + "\n\nGrey = not visited yet. Go right out to the edges: the map grows with how far you reach. Make it all green.\nIt starts when you touch the pad." + cov_line())
             select.select([dev.fd], [], [])
             t0 = time.monotonic(); n = 0
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
@@ -128,11 +136,11 @@ def record(steps, capdir, user):
                             f.write("%.6f,%d,%d,%d\n" % (ev.timestamp(), ev.type, ev.code, ev.value)); n += 1
                             if ev.type == 3 and ev.code == 0: px = ev.value
                             elif ev.type == 3 and ev.code == 1: py = ev.value
+                            elif ev.type == 3 and ev.code == 24: pz = ev.value
                             elif ev.type == 1 and ev.code == 330: touching = bool(ev.value)
-                            elif ev.type == 0 and ev.code == 0 and touching:
-                                cells[max(0, min(GY - 1, (py - rng[2]) * GY // max(1, rng[3] - rng[2]))) * GX + max(0, min(GX - 1, (px - rng[0]) * GX // max(1, rng[1] - rng[0])))] += 1
+                            elif ev.type == 0 and ev.code == 0 and touching and pz > 0 and (px or py): pts.append((px, py))
             print("recorded %-14s %6d events" % (name, n), flush=True)
-            if name == "edges": rng = frames.pad_range(capdir) or rng
+            seen_pts += pts[::3]
             show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
             wait_key(0)                                       # forget keys pressed during the task
             i += 1
@@ -146,6 +154,7 @@ if __name__ == "__main__":
     ap.add_argument("--dir", default="/var/lib/tpfilter/captures")
     ap.add_argument("--out", default="/etc/tpfilter/calibration.json")
     ap.add_argument("--user", help="the desktop user (default: the one who ran sudo)")
+    ap.add_argument("--device", help="name of the touchpad (default: the first touchpad found)")
     ap.add_argument("--train-only", action="store_true")
     ap.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
     a = ap.parse_args()
@@ -156,7 +165,7 @@ if __name__ == "__main__":
               steps = SETS["basic"] + SETS["area"] if a.set == "all" else SETS[a.set]
               seen = {}                                   # a later task with the same name replaces the earlier one
               for s in steps: seen[s[0]] = s
-              record(list(seen.values()), a.dir, desktop_user(a.user))
+              record(list(seen.values()), a.dir, desktop_user(a.user), a.device)
           sys.path.insert(0, os.path.join(HERE, "analysis"))
           import train
           cal = train.calibrate(a.dir)

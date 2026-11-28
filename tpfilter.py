@@ -6,7 +6,7 @@ finger already counts as a touch, the point drifts while a finger lifts, and wit
 one noisy position only ~34 times per second. libinput takes all of that at face value: the pointer freezes
 or jumps, taps become right clicks, and scrolling trembles.
 
-What: grab the real pad, and offer a clean virtual pad ("ALPS GlidePoint filtered") to the desktop:
+What: grab the real pad, and offer a clean virtual pad ("<name> filtered") to the desktop:
   - touch is decided from pressure (hover is ignored),
   - the number of fingers comes from a small statistical model learned from recordings (pad count,
     pressure, how the second-finger slot moves), not from the pad's own unreliable count,
@@ -22,8 +22,7 @@ import sys, time, select, math
 import evdev
 from evdev import ecodes as e, UInput, AbsInfo
 
-SRC_NAME = "AlpsPS/2 ALPS GlidePoint"
-OUT_NAME = "ALPS GlidePoint filtered"
+SUFFIX = " filtered"      # the virtual pad is called "<name of the real pad> filtered"
 # Finger-count detector, learned from labeled recordings of this pad (analysis/model.py, captures/).
 # Per frame, three clues are added up as log-likelihood ratios "two fingers vs one finger":
 HMM_COUNT = [-1.33, 2.61, 0.02]            # the pad's own count: 1, 2, 3+ (it is wrong ~10 % of the time)
@@ -73,10 +72,14 @@ P_FALL = 6           # a pressure drop this big in one frame means "lifting": ho
 GAP = 0.05           # s without data that counts as a dropout
 JUMP = 150           # device units: a move this big right after a dropout is not a real move
 
-def find():
-    for p in evdev.list_devices():
+def find(name=None):
+    """The touchpad to filter: the device called `name`, else the first real touchpad (a pointer with
+    absolute X/Y, pressure, BTN_TOUCH and BTN_TOOL_FINGER) that is not one of our own virtual pads."""
+    for p in sorted(evdev.list_devices()):
         d = evdev.InputDevice(p)
-        if d.name == SRC_NAME: return d
+        keys = d.capabilities().get(e.EV_KEY, []); absc = [c for c, _ in d.capabilities(absinfo=True).get(e.EV_ABS, [])]
+        pad = e.BTN_TOUCH in keys and e.BTN_TOOL_FINGER in keys and all(c in absc for c in (e.ABS_X, e.ABS_Y, e.ABS_PRESSURE))
+        if (d.name == name if name else pad and not d.name.endswith(SUFFIX)): return d
         d.close()
     return None
 
@@ -92,7 +95,7 @@ def run(src):
         e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, e.BTN_TOUCH, e.BTN_TOOL_FINGER, e.BTN_TOOL_DOUBLETAP],
         e.EV_ABS: [(e.ABS_X, axo), (e.ABS_Y, ayo), (e.ABS_PRESSURE, ap)],
     }
-    out = UInput(cap, name=OUT_NAME, vendor=src.info.vendor, product=src.info.product, version=src.info.version,
+    out = UInput(cap, name=src.name + SUFFIX, vendor=src.info.vendor, product=src.info.product, version=src.info.version,
                  bustype=src.info.bustype, input_props=[e.INPUT_PROP_POINTER])
     src.grab()
     st = dict(x=0, y=0, p=0, touch=0, rawtouch=0, s1=None, s1_new=False, n=0, bl=0, br=0, bm=0)   # raw state from the pad
@@ -396,7 +399,7 @@ def load_calibration(path=CALIBRATION):
 if __name__ == "__main__":
     load_calibration()
     while True:
-        d = find()
+        d = find(sys.argv[1] if len(sys.argv) > 1 else None)
         if d is None: time.sleep(2); continue
         try: run(d)
         except OSError as ex: print("pad went away (%s); waiting for it to come back" % ex, flush=True); time.sleep(1)
