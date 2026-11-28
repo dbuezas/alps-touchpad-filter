@@ -21,7 +21,8 @@ TASKS = [
   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."),
  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."),
  ("taps", 25, "ONE finger: TAP all over the pad", "Light, normal taps. Top, bottom, left, right, corners, middle. About 2 taps per second."),
- ("two_still", 12, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
+ ("two_still", 25, "TWO fingers: put them down, hold COMPLETELY still for 3 seconds, lift. Repeat.",
+  "Each time in a different place: left, middle, right, top, bottom. While they are down, do not move at all."),
  ("two_slow", 30, "TWO fingers: scroll SLOWLY up and down, in different places", "Left side, middle, right side. Keep BOTH fingers on the pad the whole time."),
  ("two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
  ("two_fast", 25, "TWO fingers: FAST swipes, up, down, left and right", "Lift both fingers after each swipe."),
@@ -31,7 +32,7 @@ TASKS = [
 # Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
 # full range the pad reports (grey = not visited yet, yellow = a little, green = enough). It is a guide
 # only. Cells that no finger can reach stay grey.
-COVER = {"one_normal", "one_light", "near", "taps", "two_slow"}
+COVER = {"one_normal", "one_light", "near", "taps", "two_still", "two_slow"}
 GX, GY, ENOUGH = 10, 7, 6
 
 def desktop_user(name):
