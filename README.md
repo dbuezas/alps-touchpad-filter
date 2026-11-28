@@ -5,7 +5,9 @@ fingers, no pointer jumps, and smooth two-finger scrolling. It sits between the 
 
 ## Install
 
-Needs Linux with systemd and `python3`. Nothing else to install.
+Needs Linux with systemd. The filter is one program with no dependencies (the installer downloads it, or
+builds it if Go is installed). The calibration and the tray icon still need `python3` with GTK 3, which
+desktop systems have.
 
 ```
 git clone https://github.com/dbuezas/alps-touchpad-filter
@@ -22,7 +24,7 @@ After the login there is a touchpad icon in the tray. Its menu switches the filt
 **one finger only** (no two-finger scrolling, so nothing can scroll by mistake), **no filter with two-finger
 scrolling** (the pad's own data, to compare) and **off** (the touchpad as it is when the filter is not
 installed), starts the calibration, and opens the calibration report. The choice survives a
-restart. Without a tray: `echo -n off | nc -uU -w0 /run/tpfilter/ctl` (or `on`, `single`, `raw`).
+restart. Without a tray: `/opt/tpfilter/tpfilter mode off` (or `on`, `single`, `raw`).
 
 To remove it: `sudo ./uninstall.sh`. If the filter ever stops, the real touchpad works again by itself.
 
@@ -92,7 +94,7 @@ Until you calibrate, the filter uses `calibration.default.json`, which is from m
 
 Nothing that depends on the pad is fixed in the code. Every pressure number and the finger-count model
 come from the calibration file. Distances and speeds are given for a pad 2000 units wide and scaled to the
-range the pad reports. What is left at the top of `tpfilter.py` are times and behaviour choices (hold times,
+range the pad reports. What is left at the top of `filter.go` are times and behaviour choices (hold times,
 scroll gain, momentum), each with a comment. After a change: `sudo systemctl restart tpfilter`.
 
 `40-tpfilter.conf` (Xorg) turns on tap-to-click and two-finger scrolling for the virtual pad.
@@ -101,15 +103,19 @@ scroll gain, momentum), each with a comment. After a change: `sudo systemctl res
 
 | File | What it is |
 |---|---|
-| `tpfilter.py` | The filter. |
-| `evdev_lite.py` | The part of Linux's input interface that the filter needs, with the standard library only. |
+| `filter.go` | The filter itself. No system calls, so it runs the same on the pad and on recordings. |
+| `daemon_linux.go`, `evdev_linux.go` | The running program: reads the real pad, makes the virtual pad, takes mode commands. Standard library only. |
+| `replay.go`, `filter_test.go` | Run the filter on every recording in `captures/` with a fake clock, on any OS: `go test`, or `go run . replay captures/two_slow.csv`. The test compares with the known output (`testdata/golden.sha256`). |
+| `.github/workflows/build.yml` | Tests and builds the program on GitHub; a tag `v*` makes a release with the binaries. |
+| `tpfilter.py`, `analysis/replay.py` | The first version of the filter, in Python, and its replay. The Go filter gives exactly the same output on all recordings. They go away when the rest is in Go. |
+| `evdev_lite.py` | Linux's input interface for the Python tools, with the standard library only. |
 | `tptray.py`, `tpfilter-tray.desktop` | The tray icon (GTK 3), started with the desktop. It sends the mode to the filter's socket `/run/tpfilter/ctl` and reads `/run/tpfilter/state`. |
 | `calibrate.py`, `calibrate_show.py` | The guided recording and its fullscreen window (GTK 3). |
 | `analysis/train.py`, `model.py` | Turn recordings into the calibration file. |
 | `analysis/report.py` | The calibration report. |
 | `analysis/replay.py` | Runs the real filter on every recording in `captures/`, with a fake pad and a fake clock. Works on any OS: `python3 analysis/replay.py` |
 | `analysis/variants.py` | Compares model variants on data they have not seen. |
-| `tests/e2e.py` | On Linux, as root: makes a fake pad, runs the filter on it, checks what comes out. |
+| `tests/e2e.py` | On Linux, as root: makes a fake pad, runs the filter on it, checks what comes out. Set `TPFILTER_BIN=/opt/tpfilter/tpfilter` to test the Go program. |
 | `captures/` | Labeled recordings of my pad. |
 | `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
 

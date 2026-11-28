@@ -3,7 +3,7 @@ Description=Touchpad noise filter
 After=systemd-udevd.service
 
 [Service]
-ExecStart=/opt/tpfilter/tpfilter.py
+ExecStart=/opt/tpfilter/tpfilter run
 Restart=always
 RuntimeDirectory=tpfilter
 RestartSec=1

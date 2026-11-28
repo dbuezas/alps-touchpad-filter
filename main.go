@@ -1,0 +1,109 @@
+// tpfilter: touchpad noise filter. One program, several commands (see usage).
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+var version = "dev" // set by the build
+
+//go:embed calibration.default.json
+var defaultCalibration []byte // my pad, as a start for a pad that is not calibrated yet
+
+const (
+	OwnCalibration = "/etc/tpfilter/calibration.json" // made on this pad by the calibration
+	ModeFile       = "/etc/tpfilter/mode"             // the chosen mode survives a restart
+	CtlPath        = "/run/tpfilter/ctl"              // a socket; anyone logged in may send a mode
+	StatePath      = "/run/tpfilter/state"            // what the filter is doing now, for the tray icon
+	Suffix         = " filtered"                      // the virtual pad is called "<name of the real pad> filtered"
+)
+
+var Modes = []string{"on", "single", "raw", "off"}
+
+func isMode(m string) bool {
+	for _, k := range Modes {
+		if k == m {
+			return true
+		}
+	}
+	return false
+}
+
+// loadCalibration reads the pad's numbers: from `path` if given, else this pad's own file, else the
+// built-in default. It returns the place it came from.
+func loadCalibration(path string) (*Calibration, string, error) {
+	data, from := defaultCalibration, "built-in default"
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		data, from = b, path
+	} else if b, err := os.ReadFile(OwnCalibration); err == nil {
+		data, from = b, OwnCalibration
+	}
+	cal := &Calibration{}
+	if err := json.Unmarshal(data, cal); err != nil {
+		return nil, "", fmt.Errorf("%s: %v", from, err)
+	}
+	h := cal.Hmm
+	if len(h.Count) != 3 || len(h.Slot) != 4 || len(h.Pb) == 0 || len(h.Pb) != len(h.Press) {
+		return nil, "", fmt.Errorf("%s: not a calibration file of this version", from)
+	}
+	return cal, from, nil
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `tpfilter %s - touchpad noise filter
+
+  tpfilter run [pad name]          run the filter (the service does this)
+  tpfilter mode [on|single|raw|off]  show or change what the running filter does
+  tpfilter replay FILE.csv [CAL.json]  run the filter on a recording and print what comes out
+  tpfilter version
+`, version)
+	os.Exit(2)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	var err error
+	switch os.Args[1] {
+	case "run":
+		name := ""
+		if len(os.Args) > 2 {
+			name = os.Args[2]
+		}
+		err = runDaemon(name)
+	case "mode":
+		err = modeCommand(os.Args[2:])
+	case "replay":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		calPath := ""
+		if len(os.Args) > 3 {
+			calPath = os.Args[3]
+		}
+		var cal *Calibration
+		if cal, _, err = loadCalibration(calPath); err == nil {
+			var f *Filter
+			if f, _, err = replay(os.Args[2], cal, os.Stdout); err == nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(os.Args[2]), f.Totals)
+			}
+		}
+	case "version":
+		fmt.Println(version)
+	default:
+		usage()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tpfilter:", err)
+		os.Exit(1)
+	}
+}

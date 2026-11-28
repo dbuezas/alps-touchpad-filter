@@ -12,7 +12,9 @@ cap = {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_TOUCH, e.BTN_TOOL_FINGER, e.BTN
                   (e.ABS_PRESSURE, ev.AbsInfo(0, 0, 127, 0, 0, 0)), (e.ABS_MT_SLOT, ev.AbsInfo(0, 0, 1, 0, 0, 0)),
                   (e.ABS_MT_POSITION_X, ev.AbsInfo(0, 0, 2000, 0, 0, 0)), (e.ABS_MT_POSITION_Y, ev.AbsInfo(0, 0, 1400, 0, 0, 0))]}
 pad = ev.UInput(cap, NAME, bustype=0x11, vendor=2, product=8, version=0x300, input_props=[e.INPUT_PROP_POINTER])
-flt = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "tpfilter.py"), NAME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+# TPFILTER_BIN=/path/to/tpfilter tests the Go program; without it, the Python filter
+CMD = [os.environ["TPFILTER_BIN"], "run", NAME] if os.environ.get("TPFILTER_BIN") else [sys.executable, os.path.join(HERE, "..", "tpfilter.py"), NAME]
+flt = subprocess.Popen(CMD, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 try:
     out = None
     for _ in range(50):
