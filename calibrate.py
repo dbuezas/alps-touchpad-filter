@@ -20,14 +20,26 @@ TASKS = [
  ("near", 35, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."),
  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."),
- ("taps", 25, "ONE finger: TAP all over the pad", "Light, normal taps. Top, bottom, left, right, corners, middle. About 2 taps per second."),
- ("two_still", 25, "TWO fingers: put them down, hold COMPLETELY still for 3 seconds, lift. Repeat.",
-  "Each time in a different place: left, middle, right, top, bottom. While they are down, do not move at all."),
+ ("taps", 25, "ONE finger: tap each time the screen says TAP", "Light, normal taps. Each one in a different place: top, bottom, left, right, corners, middle."),
+ ("two_still", 27, "TWO fingers: put them down and hold COMPLETELY still, then lift. The screen counts for you.",
+  "Each time in a different place. Sometimes the fingers side by side, sometimes one above the other."),
  ("two_slow", 30, "TWO fingers: scroll SLOWLY up and down, in different places", "Left side, middle, right side. Keep BOTH fingers on the pad the whole time."),
  ("two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
- ("two_fast", 25, "TWO fingers: FAST swipes, up, down, left and right", "Lift both fingers after each swipe."),
- ("one_then_two", 20, "ONE finger moving. Add a SECOND finger for 2 seconds, lift it. Repeat.", "The first finger never lifts and keeps moving."),
+ ("two_fast", 24, "TWO fingers: one FAST swipe each time the screen says so", "Lift both fingers after each swipe."),
+ ("one_then_two", 24, "ONE finger keeps moving all the time. A SECOND finger comes and goes when the screen says so.", "The first finger never lifts and never stops."),
 ]
+
+# Guided tasks: the screen says what to do right now and counts the seconds. (text, seconds), repeated.
+# The text of each step is also written into the recording ("#phase <time> <text>"), so the learning step
+# knows what the fingers were doing at each moment.
+GUIDE = {
+ "taps": [("TAP", 0.3), ("", 0.5)],
+ "two_still": [("PUT DOWN two fingers SIDE BY SIDE. Hold still", 3), ("LIFT. Go to another place", 1.5),
+               ("PUT DOWN two fingers ONE ABOVE THE OTHER. Hold still", 3), ("LIFT. Go to another place", 1.5)],
+ "two_fast": [("SWIPE UP", 0.9), ("lift", 0.6), ("SWIPE DOWN", 0.9), ("lift", 0.6),
+              ("SWIPE LEFT", 0.9), ("lift", 0.6), ("SWIPE RIGHT", 0.9), ("lift", 0.6)],
+ "one_then_two": [("ONE finger. Keep moving", 3), ("ADD the second finger. Keep moving", 3)],
+}
 
 # Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
 # full range the pad reports (grey = not visited yet, yellow = a little, green = enough). It is a guide
@@ -102,14 +114,23 @@ def record(steps, capdir, user, name=None, only=None):
                 return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
             if cover: show("green", "GO:  " + big, small + "\n\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad." + cov_line())
             select.select([dev.fd], [], [])
-            t0 = time.monotonic(); n = 0
+            t0 = time.monotonic(); n = 0; phase = -1
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
                 f.write("# step=%s ac=%s secs=%d range=%d,%d,%d,%d\n" % ((name, ac, secs) + rng))
                 while True:
                     left = secs - (time.monotonic() - t0)
                     if left <= 0: break
-                    show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1) + cov_line())
-                    r, _, _ = select.select([dev.fd], [], [], 0.2)
+                    guide = GUIDE.get(name)
+                    if guide:
+                        # which step of the cycle are we in, and how long is left of it
+                        e_ = (time.monotonic() - t0) % sum(d for _, d in guide); k = 0
+                        while e_ >= guide[k][1]: e_ -= guide[k][1]; k += 1
+                        if k != phase:
+                            phase = k; f.write("#phase %.6f %s\n" % (time.time(), guide[k][0] or "-"))
+                        count = "   %d" % int(guide[k][1] - e_ + 1) if guide[k][1] >= 2 else ""
+                        show("green" if guide[k][0] else "", guide[k][0] + count, big + "\n" + small + "\n\n%d seconds left" % int(left + 1) + cov_line())
+                    else: show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1) + cov_line())
+                    r, _, _ = select.select([dev.fd], [], [], 0.05)
                     if r:
                         for ev in dev.read():
                             f.write("%.6f,%d,%d,%d\n" % (ev.timestamp(), ev.type, ev.code, ev.value)); n += 1

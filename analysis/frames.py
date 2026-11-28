@@ -15,7 +15,7 @@ def load(name):
     out = []; t0 = None
     import frames as _self                      # so that a changed frames.CAP is used
     for row in csv.reader(open(os.path.join(_self.CAP, name + ".csv"))):
-        if row[0].startswith("#"): continue
+        if row[0].startswith("#"): continue          # the header line, and "#phase" lines (see phases())
         t, ty, co, v = float(row[0]), int(row[1]), int(row[2]), int(row[3])
         if t0 is None: t0 = t
         if ty == EV_KEY:
@@ -53,6 +53,15 @@ def pad_range(capdir=None):
             if row[2] == "0": xs.append(int(row[3]))
             elif row[2] == "1": ys.append(int(row[3]))
     return (min(xs), max(xs), min(ys), max(ys)) if xs and ys else None
+
+def phases(name):
+    """The guided steps of a recording: list of (time in s from the first event, text). Empty if not guided."""
+    import frames as _self
+    t0 = None; out = []
+    for line in open(os.path.join(_self.CAP, name + ".csv")):
+        if line.startswith("#phase "): out.append((float(line.split(" ", 2)[1]), line.split(" ", 2)[2].strip()))
+        elif not line.startswith("#") and t0 is None: t0 = float(line.split(",")[0])
+    return [(t - (t0 or 0), txt) for t, txt in out]
 
 def runs(fr, pred):
     """maximal runs of consecutive frames where pred(frame) is true -> list of (i0, i1) inclusive"""

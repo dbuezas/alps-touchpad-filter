@@ -68,7 +68,9 @@ sudo python3 calibrate.py
 
 It shows 10 short tasks fullscreen (11 on a pad whose surface is the button) (about 5 minutes). It finds the touchpad by what it can do, not by its
 name, and takes the pad's size from what the pad reports; nothing about it is fixed in the code. Each task waits until you press SPACE and turns green;
-the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that should
+the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Some tasks are guided: the screen says
+what to do right now (TAP, PUT DOWN, LIFT, SWIPE UP ...) and counts the seconds; these steps are written
+into the recording, so the learning step knows what the fingers were doing. Tasks that should
 reach the whole pad show a live map of where the finger has been (cells no finger can reach stay grey). The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.

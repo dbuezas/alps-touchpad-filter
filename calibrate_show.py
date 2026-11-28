@@ -57,4 +57,4 @@ def grab():
     seat = Gdk.Display.get_default().get_default_seat()
     ok = seat.grab(w.get_window(), Gdk.SeatCapabilities.KEYBOARD, True, None, None, None, None) == Gdk.GrabStatus.SUCCESS
     return not ok          # try again until it works
-GLib.timeout_add(50, tick); w.show_all(); GLib.timeout_add(200, grab); Gtk.main()
+GLib.timeout_add(30, tick); w.show_all(); GLib.timeout_add(200, grab); Gtk.main()
