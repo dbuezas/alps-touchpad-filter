@@ -60,8 +60,8 @@ var calTasks = []calTask{
 	{"one_then_two", 24, "ONE finger keeps moving all the time. A SECOND finger comes and goes when the screen says so.", "The first finger never lifts and never stops."},
 	// the fingers of a real hand are seldom exactly side by side; on a pad like mine that changes everything
 	// (lower pressure than one finger, a finger count that flickers), so it is recorded on its own
-	{"two_taps", 26, "TWO fingers: tap each time the screen says TAP, the way the screen says", "Light, quick, normal taps with both fingers at once. Each one in a different place."},
-	{"two_angles", 32, "TWO fingers, NOT side by side: scroll up and down slowly, the way the screen says", "Keep both fingers on the pad until the screen says LIFT."},
+	{"two_taps", 29, "TWO fingers: tap each time the screen says TAP, the way the screen says", "Light, quick, normal taps with both fingers at once. Each one in a different place."},
+	{"two_angles", 31, "TWO fingers, NOT side by side: scroll up and down slowly, the way the screen says", "Keep both fingers on the pad until the screen says LIFT."},
 	// only for a pad whose surface is the button: pressing it shakes the finger
 	{"click", 15, "ONE finger resting on the pad: press the pad down to click, once per second", "The finger tries to stay in one place."},
 }
@@ -81,11 +81,24 @@ var calGuide = map[string][]guideStep{
 	"two_fast": {{"SWIPE UP", 0.9}, {"lift", 0.6}, {"SWIPE DOWN", 0.9}, {"lift", 0.6},
 		{"SWIPE LEFT", 0.9}, {"lift", 0.6}, {"SWIPE RIGHT", 0.9}, {"lift", 0.6}},
 	"one_then_two": {{"ONE finger. Keep moving", 3}, {"ADD the second finger. Keep moving", 3}},
-	"two_taps": {{"TAP: two fingers SIDE BY SIDE", 0.4}, {"", 0.9}, {"TAP: two fingers DIAGONAL, as your hand rests", 0.4}, {"", 0.9},
-		{"TAP: two fingers DIAGONAL, the other way", 0.4}, {"", 0.9}},
-	"two_angles": {{"Fingers DIAGONAL, as your hand rests. Scroll up and down", 6}, {"LIFT", 1.5},
-		{"Fingers DIAGONAL, the other way. Scroll up and down", 6}, {"LIFT", 1.5},
-		{"Fingers ONE ABOVE THE OTHER. Scroll up and down", 6}, {"LIFT", 1.5}},
+	// one way of holding the fingers at a time: first time to read it and get ready, then five taps. The way
+	// stays on the screen; only the word TAP comes and goes.
+	"two_taps": tapBlocks("Two fingers SIDE BY SIDE", "Two fingers DIAGONAL, as your hand rests", "Two fingers DIAGONAL, the other way"),
+	"two_angles": {{"Fingers DIAGONAL, as your hand rests. Scroll up and down", 7}, {"LIFT. Next: DIAGONAL, the other way", 3},
+		{"Fingers DIAGONAL, the other way. Scroll up and down", 7}, {"LIFT. Next: ONE ABOVE THE OTHER", 3},
+		{"Fingers ONE ABOVE THE OTHER. Scroll up and down", 7}, {"LIFT. Next: DIAGONAL, as your hand rests", 3}},
+}
+
+// tapBlocks makes the guide for a tap task with several ways to hold the fingers.
+func tapBlocks(ways ...string) []guideStep {
+	var g []guideStep
+	for _, w := range ways {
+		g = append(g, guideStep{w + ". Get ready ...", 3})
+		for i := 0; i < 5; i++ {
+			g = append(g, guideStep{w + ":  TAP", 0.4}, guideStep{w, 0.9})
+		}
+	}
+	return g
 }
 
 // Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
