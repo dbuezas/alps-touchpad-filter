@@ -28,6 +28,7 @@ two-finger scrolling.
 - **Touch from pressure:** a touch starts at 102, or at 95 held for 100 ms; it ends when the pressure stays
   below 90 for 60 ms (a moving finger dips for 10-50 ms only), or drops below 50.
 - **Hold still** while a finger lands or lifts (pressure changing fast), and while two fingers become one.
+  On a pad whose surface is the button, also for 75 ms around a click (my pad has separate buttons).
 - **Lift rollback:** at a lift, the pointer is put back to where it was when the pressure began to fall.
 - **Undo, not hold:** while a second finger is only likely, the pointer keeps moving; when it is
   confirmed, the pointer is first put back where it was.
@@ -65,7 +66,7 @@ on the laptop, with the desktop open and the charger plugged in:
 sudo python3 calibrate.py
 ```
 
-It shows 10 short tasks fullscreen (about 5 minutes). It finds the touchpad by what it can do, not by its
+It shows 10 short tasks fullscreen (11 on a pad whose surface is the button) (about 5 minutes). It finds the touchpad by what it can do, not by its
 name, and takes the pad's size from what the pad reports; nothing about it is fixed in the code. Each task waits until you press SPACE and turns green;
 the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that should
 reach the whole pad show a live map of where the finger has been (cells no finger can reach stay grey). The recordings go to

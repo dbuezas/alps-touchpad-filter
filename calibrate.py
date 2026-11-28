@@ -41,7 +41,7 @@ def desktop_user(name):
         if d.isdigit() and int(d) >= 1000: return pwd.getpwuid(int(d))
     sys.exit("no desktop user found: use --user NAME")
 
-def record(steps, capdir, user, name=None):
+def record(steps, capdir, user, name=None, only=None):
     import evdev
     sys.path.insert(0, HERE)
     os.makedirs(capdir, exist_ok=True); os.makedirs("/tmp/tpcap", exist_ok=True); os.chmod("/tmp/tpcap", 0o755)
@@ -79,6 +79,9 @@ def record(steps, capdir, user, name=None):
              "Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n"
              "Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop.")
         if wait_key() == "quit": raise KeyboardInterrupt
+        # only for a pad whose surface is the button: pressing it shakes the finger
+        if evdev.ecodes.INPUT_PROP_BUTTONPAD in dev.input_props() and not only:
+            steps = steps + [("click", 15, "ONE finger resting on the pad: press the pad down to click, once per second", "The finger tries to stay in one place.")]
         ai = dict(dev.capabilities(absinfo=True)[3]); rng = (ai[0].min, ai[0].max, ai[1].min, ai[1].max)   # as the pad reports it
         i = 0
         while i < len(steps):
@@ -138,7 +141,7 @@ if __name__ == "__main__":
       try:
           if not a.train_only:
               steps = [t for t in TASKS if not a.only or t[0] in a.only.split(",")]
-              record(steps, a.dir, desktop_user(a.user), a.device)
+              record(steps, a.dir, desktop_user(a.user), a.device, a.only)
           sys.path.insert(0, os.path.join(HERE, "analysis"))
           import train
           cal = train.calibrate(a.dir)

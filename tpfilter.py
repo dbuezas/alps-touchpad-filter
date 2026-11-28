@@ -10,7 +10,8 @@ What: grab the real pad, and offer a clean virtual pad ("<name> filtered") to th
   - touch is decided from pressure (hover is ignored),
   - the number of fingers comes from a small statistical model learned from recordings (pad count,
     pressure, how the second-finger slot moves), not from the pad's own unreliable count,
-  - the pointer is held still while a finger lands or lifts, and while 2 fingers become 1,
+  - the pointer is held still while a finger lands or lifts, while 2 fingers become 1, and (only on a pad
+    whose surface is the button) around a click,
   - position jumps after data gaps and jumps to "the other finger" are absorbed,
   - late reports are filled in with predicted positions,
   - two-finger scrolling: spike rejection, direction lock, acceleration and momentum.
@@ -71,6 +72,8 @@ QUIET_R = 15         # a frame that moved less than this was "quiet" (for the sp
 LAND = 0.08          # s after a touch starts in which a fast pressure RISE also holds the pointer (finger still landing)
 SNAP_DIST_R = 40       # units (1.4 mm) of two-finger travel before the scroll direction is decided
 SNAP_V, SNAP_H = 50, 30   # degrees: within 50 of vertical = only up/down; within 30 of horizontal = only sideways
+CLICK_HOLD = 0.075   # s to hold the pointer around a click, ONLY on a pad whose surface is the button ("buttonpad"):
+                     # there the press shakes the finger. A pad with separate buttons does not need it.
 SETTLE = 0.15        # s to hold the pointer after two fingers became one
 GAP = 0.05           # s without data that counts as a dropout
 JUMP_R = 150           # device units: a move this big right after a dropout is not a real move
@@ -92,6 +95,7 @@ def run(src):
     # the kernel gives no resolution for this pad; it is 69 x 50 mm, so tell libinput (units per mm)
     ax = AbsInfo(ax.value, ax.min, ax.max, 0, 0, ax.resolution or round((ax.max - ax.min) / 69))
     ay = AbsInfo(ay.value, ay.min, ay.max, 0, 0, ay.resolution or round((ay.max - ay.min) / 50))
+    clickpad = e.INPUT_PROP_BUTTONPAD in src.input_props()     # the surface itself is the button
     U = (ax.max - ax.min) / 2000.0     # this pad's units per "reference unit"
     JUMP, JUMP2, SPIKE2, ONE_MIN, PREDICT_MIN, COAST_START, COAST_STOP, SNAP_DIST, ACC_V0, ACC_V1, FAR, QUIET = [
         v * U for v in (JUMP_R, JUMP2_R, SPIKE2_R, ONE_MIN_R, PREDICT_MIN_R, COAST_START_R, COAST_STOP_R, SNAP_DIST_R,
@@ -237,6 +241,8 @@ def run(src):
         if changed:
             held["reanchor"] = True
             if sent["n"] == 2 and n == 1: held["until"] = now + SETTLE
+        if clickpad and st["touch"] and (st["bl"], st["br"], st["bm"]) != (sent["bl"], sent["br"], sent["bm"]):
+            held["until"] = max(held["until"], now + CLICK_HOLD)
         want = bool(st["touch"]) and sent["touch"] and sent["x"] is not None and (
             eff["lifting"] or eff["landing"] or pending or now < held["until"])
         if want and not held["on"]:

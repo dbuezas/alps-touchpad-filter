@@ -27,7 +27,7 @@ def replay(name):
         real.ecodes = types.SimpleNamespace(EV_SYN=0, EV_KEY=1, EV_ABS=3, SYN_REPORT=0, ABS_X=0, ABS_Y=1, ABS_PRESSURE=24,
             ABS_MT_SLOT=47, ABS_MT_POSITION_X=53, ABS_MT_POSITION_Y=54, BTN_LEFT=272, BTN_RIGHT=273, BTN_MIDDLE=274,
             BTN_TOUCH=330, BTN_TOOL_FINGER=325, BTN_TOOL_DOUBLETAP=333, BTN_TOOL_TRIPLETAP=334, BTN_TOOL_QUADTAP=335,
-            INPUT_PROP_POINTER=0)
+            INPUT_PROP_POINTER=0, INPUT_PROP_BUTTONPAD=2)
         real.UInput = object; real.InputDevice = object; real.list_devices = lambda: []
         sys.modules["evdev"] = real
     AbsInfo = real.AbsInfo; e = real.ecodes
@@ -36,6 +36,7 @@ def replay(name):
         info = types.SimpleNamespace(vendor=2, product=8, version=0x300, bustype=0x11)
         def capabilities(s, absinfo=True):
             return {e.EV_ABS: [(e.ABS_X, AbsInfo(0, 0, 2000, 0, 0, 0)), (e.ABS_Y, AbsInfo(0, 0, 1400, 0, 0, 0)), (e.ABS_PRESSURE, AbsInfo(0, 0, 127, 0, 0, 0))]}
+        def input_props(s): return []
         def grab(s): pass
         def ungrab(s): pass
         def read(s):
