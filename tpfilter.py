@@ -413,6 +413,13 @@ def run(src):
             if sent[k] != st[k]: out.write(e.EV_KEY, c, st[k]); sent[k] = st[k]; ch = True
         if ch: out.syn()
 
+    raw_keys = set(cap[e.EV_KEY])
+    def release_all():
+        """the mode changed: lift everything on the virtual pad and forget what the filter knew"""
+        out.write(e.EV_ABS, e.ABS_PRESSURE, 0)
+        for c in cap[e.EV_KEY]: out.write(e.EV_KEY, c, 0)
+        out.syn(); sent.update(touch=0, n=0, p=0, bl=0, br=0, bm=0)
+        glide["on"] = False; st.update(rawtouch=0, bl=0, br=0, bm=0); eff["touch"] = 0
     set_grab(MODE != "off")
     try:
         while True:
@@ -421,7 +428,18 @@ def run(src):
             r, _, _ = select.select(fds, [], [], 0.01 if (st["rawtouch"] or glide["on"]) else 5)
             now = time.monotonic()
             if CTL is not None and CTL.fileno() in r:
-                poll_control(); set_grab(MODE != "off"); r = [x for x in r if x == src.fd]
+                if poll_control(): release_all()
+                set_grab(MODE != "off"); r = [x for x in r if x == src.fd]
+            if MODE == "raw":
+                # no filter at all: copy what the pad says (position, pressure, finger count, buttons) to the
+                # virtual pad, so the desktop's two-finger scrolling works on the unfiltered data
+                for ev in (src.read() if r else ()):
+                    if ev.type == e.EV_ABS and ev.code in (e.ABS_X, e.ABS_Y, e.ABS_PRESSURE): out.write(ev.type, ev.code, ev.value)
+                    elif ev.type == e.EV_KEY and ev.code in raw_keys: out.write(ev.type, ev.code, ev.value)
+                    elif ev.type == e.EV_KEY and ev.code in (e.BTN_TOOL_TRIPLETAP, e.BTN_TOOL_QUADTAP):
+                        out.write(e.EV_KEY, e.BTN_TOOL_DOUBLETAP, ev.value)       # the virtual pad knows up to two fingers
+                    elif ev.type == e.EV_SYN and ev.code == e.SYN_REPORT: out.syn()
+                continue
             if MODE == "off":
                 if r: src.read()                    # the real pad drives the desktop itself; drop our copy
                 glide["on"] = False; st["rawtouch"] = 0; eff["touch"] = 0
@@ -456,10 +474,12 @@ def run(src):
 
 # ---- Control while running (used by the tray icon, tptray.py) ----
 # MODE: "on" = full filter; "single" = filter, but always one finger (no two-finger scrolling, no ghost can
-# ever scroll); "off" = the filter lets go of the pad, and the real pad works as if the filter was not there.
+# ever scroll); "raw" = no filter, the pad's own data goes to the virtual pad as it is (two-finger scrolling
+# works, with all the pad's noise); "off" = the filter lets go of the pad, and the real pad works as if the filter was not there.
 MODE = "on"
+MODES = ("on", "single", "raw", "off")
 MODE_FILE = "/etc/tpfilter/mode"            # the chosen mode survives a restart
-CTL_PATH = "/run/tpfilter/ctl"              # a socket; anyone logged in may send "on", "single" or "off"
+CTL_PATH = "/run/tpfilter/ctl"              # a socket; anyone logged in may send one of MODES
 STATE_PATH = "/run/tpfilter/state"          # what the filter is doing now, for the tray icon to read
 CTL = None
 STATE = {}
@@ -479,7 +499,7 @@ def poll_control():
     while CTL is not None:
         try: cmd = CTL.recv(32).decode("ascii", "replace").strip()
         except (BlockingIOError, OSError): break
-        if cmd in ("on", "single", "off") and cmd != MODE:
+        if cmd in MODES and cmd != MODE:
             MODE = cmd; changed = True
             try:
                 with open(MODE_FILE, "w") as f: f.write(MODE + "\n")
@@ -515,7 +535,7 @@ def open_control():
     import socket
     try:
         with open(MODE_FILE) as f: m = f.read().strip()
-        if m in ("on", "single", "off"): MODE = m
+        if m in MODES: MODE = m
     except OSError: pass
     try:
         os.makedirs(os.path.dirname(CTL_PATH), exist_ok=True)

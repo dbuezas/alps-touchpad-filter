@@ -19,9 +19,10 @@ Then:
 2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter-calibrate`
 
 After the login there is a touchpad icon in the tray. Its menu switches the filter between **on**,
-**one finger only** (no two-finger scrolling, so nothing can scroll by mistake) and **off** (the touchpad as
-it is without the filter), starts the calibration, and opens the calibration report. The choice survives a
-restart. Without a tray: `echo -n off | nc -uU -w0 /run/tpfilter/ctl` (or `on`, `single`).
+**one finger only** (no two-finger scrolling, so nothing can scroll by mistake), **no filter with two-finger
+scrolling** (the pad's own data, to compare) and **off** (the touchpad as it is when the filter is not
+installed), starts the calibration, and opens the calibration report. The choice survives a
+restart. Without a tray: `echo -n off | nc -uU -w0 /run/tpfilter/ctl` (or `on`, `single`, `raw`).
 
 To remove it: `sudo ./uninstall.sh`. If the filter ever stops, the real touchpad works again by itself.
 

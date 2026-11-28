@@ -11,8 +11,9 @@ CTL, STATE = "/run/tpfilter/ctl", "/run/tpfilter/state"
 REPORT = "/var/lib/tpfilter/report.html"
 MODES = [("on", "Filter on, with two-finger scrolling"),
          ("single", "Filter on, one finger only (nothing can scroll by mistake)"),
-         ("off", "Filter off (the touchpad as it is without the filter)")]
-ICONS = {"on": "input-touchpad", "single": "input-touchpad", "off": "touchpad-disabled", None: "dialog-warning"}
+         ("raw", "No filter, with two-finger scrolling (the touchpad's own data)"),
+         ("off", "Filter off (the touchpad as it is when the filter is not installed)")]
+ICONS = {"on": "input-touchpad", "single": "input-touchpad", "raw": "touchpad-disabled", "off": "touchpad-disabled", None: "dialog-warning"}
 
 def state():
     """what the filter says about itself, or {} when it is not running"""
