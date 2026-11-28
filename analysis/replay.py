@@ -52,6 +52,8 @@ def replay(name):
         clock[0] += timeout; return ([], [], [])
     import tpfilter
     importlib.reload(tpfilter)
+    tpfilter.print = lambda *a, **k: None
+    tpfilter.load_calibration(os.path.join(HERE, "..", "calibration.default.json"))
     tpfilter.UInput = Out; tpfilter.time = types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda x: None)
     tpfilter.select = types.SimpleNamespace(select=select); tpfilter.print = lambda *a, **k: None
     try: tpfilter.run(Src())

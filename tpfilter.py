@@ -18,59 +18,63 @@ Multi-touch slot data (unreliable on this pad) is not passed on; two-finger scro
 libinput scrolls on BTN_TOOL_DOUBLETAP + the one position.
 If this program stops, the grab ends and the real pad works again as before.
 """
-import sys, time, select, math
+import os, sys, time, select, math
 import evdev
 from evdev import ecodes as e, UInput, AbsInfo
 
 SUFFIX = " filtered"      # the virtual pad is called "<name of the real pad> filtered"
-# Finger-count detector, learned from labeled recordings of this pad (analysis/model.py, captures/).
-# Per frame, three clues are added up as log-likelihood ratios "two fingers vs one finger":
-HMM_COUNT = [-1.33, 2.61, 0.02]            # the pad's own count: 1, 2, 3+ (it is wrong ~10 % of the time)
-HMM_PB = [100, 110, 115, 120, 123, 125, 126, 999]   # pressure band limits; with two fingers the pressure saturates at 126
-HMM_PRESS = [-1.08, -1.61, -2.98, -3.22, -3.65, -2.13, -1.68, 2.26]
-HMM_SLOT = [-0.29, -0.99, 3.10, -1.45]     # second-finger slot: unchanged, first seen, small step, far jump (ghost)
+# ---- Numbers that depend on the pad: none are fixed here. load_calibration() fills them from the calibration
+# file that calibrate.py makes from recordings of the pad (or from calibration.default.json, my pad). ----
+# Finger-count detector: per frame, three clues are added up as log-likelihood ratios "two fingers vs one":
+HMM_COUNT = None     # the pad's own count: 1, 2, 3+ (it is wrong ~10 % of the time)
+HMM_PB = None        # pressure band limits (with two fingers the pressure saturates)
+HMM_PRESS = None     # clue per pressure band
+HMM_SLOT = None      # second-finger slot: unchanged, first seen, small step, far jump (ghost)
+# Touch from pressure:
+P_DOWN = None        # a touch starts at once at this pressure (a near, not touching finger never reaches it) ...
+P_SOFT = None        # ... or when it stays at this pressure for T_SOFT (a very light finger)
+P_UP = None          # a touch ends when the pressure stays below this for T_UP (a moving finger dips shorter) ...
+P_OFF = None         # ... or at once below this
+P_DOWN2 = P_UP2 = None     # the same two limits while two fingers scroll (lighter contact)
+P_LIFT1 = P_LIFT2 = None   # "lifting" is only checked below this pressure (one finger / two fingers)
+P_FALL = None        # a pressure change this big in one frame means the finger is landing or lifting
+# ---- Numbers that do not depend on the pad ----
 HMM_STAY = 0.995            # chance per frame that the number of fingers stays the same
 HMM_HI, HMM_LO = 0.98, 0.05   # decide "two" above HI, back to "one" below LO
 HMM_EXIT = 0.15             # s the model must say "one finger" before a two-finger gesture ends
 HMM_LP0 = math.log(0.2 / 0.8)   # a new touch starts as "probably one finger"
-# Touch from pressure (0-127). Measured on this pad: hovering gives 9-101 (above 95 for at most 90 ms);
-# a resting finger 105-125; a moving finger dips to 76-89 for 10-50 ms; at a real lift the pressure
-# falls below 90 and stays there 35-60 ms until the pad says "no touch", while the point drifts 100-190 units.
-P_DOWN = 102         # a touch starts at once at this pressure ...
-P_SOFT, T_SOFT = 95, 0.10   # ... or when it stays at 95+ for this long (a very light finger)
-P_UP, T_UP = 90, 0.06       # a touch ends when the pressure stays below 90 for this long (dips are shorter) ...
-P_OFF = 50           # ... or at once below this
+T_SOFT = 0.10        # s, see P_SOFT
+T_UP = 0.06          # s, see P_UP
 ROLLBACK = 0.15      # s: at a lift, the pointer is put back to where it was when the pressure began to fall
-JUMP2 = 300          # with two fingers, a one-frame move this big is the pad switching fingers, not a move
-SPIKE2 = 40          # a sudden step this big after a quiet frame is checked against the next frame (a spike
+JUMP2_R = 300          # with two fingers, a one-frame move this big is the pad switching fingers, not a move
+SPIKE2_R = 40          # a sudden step this big after a quiet frame is checked against the next frame (a spike
                      # goes back, a real move goes on). Steady fast scrolling is passed on at once: no lag.
 PREDICT = 0.035      # s: between two real positions (the pad sends only ~34 per second with two fingers) the
                      # filter sends predicted ones every 10 ms, from the current speed, at most this far ahead
 ONE_LATE = 0.014     # s: with one finger the pad normally reports every 10 ms; later than this = fill in
-ONE_MIN = 300        # units/s: slower than this is "still", no prediction
-PREDICT_MIN = 12     # units per frame: slower than this is "still", no prediction (else noise would tremble)
+ONE_MIN_R = 300        # units/s: slower than this is "still", no prediction
+PREDICT_MIN_R = 12     # units per frame: slower than this is "still", no prediction (else noise would tremble)
 # Mac-style scrolling:
 #  - acceleration: slow fingers scroll slowly and exactly, a fast swipe scrolls much farther than the fingers move
 ACC_SLOW, ACC_FAST = 0.6, 3.0     # scroll gain at slow and at fast finger speed
-ACC_V0, ACC_V1 = 15.0, 300.0      # finger speed (mm/s) where the gain starts to rise / reaches ACC_FAST
+ACC_V0_R, ACC_V1_R = 435.0, 8700.0   # finger speed (units/s) where the gain starts to rise / reaches ACC_FAST
 ACC_EXP = 1.3
 #  - momentum: after a fast swipe the page glides on and slows down; a new touch stops it
-COAST_START = 500    # output units/s needed at lift to start gliding
-COAST_STOP = 60      # glide ends below this speed
+COAST_START_R = 500    # output units/s needed at lift to start gliding
+COAST_STOP_R = 60      # glide ends below this speed
 COAST_TAU = 0.35     # s: the glide speed falls to 37 % in this time
-OUT_PAD = 6000       # the virtual pad is this much larger on every side, so a glide never hits its edge
-UNITS_MM = 29.0      # pad units per mm
+OUT_PAD_R = 6000       # the virtual pad is this much larger on every side, so a glide never hits its edge
+FAR_R = 300          # a second-finger position that moves this far in one frame is a ghost
+QUIET_R = 15         # a frame that moved less than this was "quiet" (for the spike check)
+# All distances and speeds above with _R are for a pad that is 2000 units wide; run() scales them to the pad.
 # Three methods taken from Chrome OS's touchpad library (libgestures):
 LAND = 0.08          # s after a touch starts in which a fast pressure RISE also holds the pointer (finger still landing)
 CLICK_HOLD = 0.075   # s to hold the pointer around a button press or release (the press shakes the finger)
-SNAP_DIST = 40       # units (1.4 mm) of two-finger travel before the scroll direction is decided
+SNAP_DIST_R = 40       # units (1.4 mm) of two-finger travel before the scroll direction is decided
 SNAP_V, SNAP_H = 50, 30   # degrees: within 50 of vertical = only up/down; within 30 of horizontal = only sideways
 SETTLE = 0.15        # s to hold the pointer after two fingers became one
-P_DOWN2, P_UP2 = 70, 55  # with two fingers people press more lightly, and the pressure moves around more
-P_LIFT1, P_LIFT2 = 100, 70  # "lifting" is only checked below this pressure (one finger / two fingers)
-P_FALL = 6           # a pressure drop this big in one frame means "lifting": hold the position
 GAP = 0.05           # s without data that counts as a dropout
-JUMP = 150           # device units: a move this big right after a dropout is not a real move
+JUMP_R = 150           # device units: a move this big right after a dropout is not a real move
 
 def find(name=None):
     """The touchpad to filter: the device called `name`, else the first real touchpad (a pointer with
@@ -89,6 +93,11 @@ def run(src):
     # the kernel gives no resolution for this pad; it is 69 x 50 mm, so tell libinput (units per mm)
     ax = AbsInfo(ax.value, ax.min, ax.max, 0, 0, ax.resolution or round((ax.max - ax.min) / 69))
     ay = AbsInfo(ay.value, ay.min, ay.max, 0, 0, ay.resolution or round((ay.max - ay.min) / 50))
+    U = (ax.max - ax.min) / 2000.0     # this pad's units per "reference unit"
+    JUMP, JUMP2, SPIKE2, ONE_MIN, PREDICT_MIN, COAST_START, COAST_STOP, SNAP_DIST, ACC_V0, ACC_V1, FAR, QUIET = [
+        v * U for v in (JUMP_R, JUMP2_R, SPIKE2_R, ONE_MIN_R, PREDICT_MIN_R, COAST_START_R, COAST_STOP_R, SNAP_DIST_R,
+                        ACC_V0_R, ACC_V1_R, FAR_R, QUIET_R)]
+    OUT_PAD = int(OUT_PAD_R * U)
     axo = AbsInfo(ax.value, ax.min - OUT_PAD, ax.max + OUT_PAD, 0, 0, ax.resolution)
     ayo = AbsInfo(ay.value, ay.min - OUT_PAD, ay.max + OUT_PAD, 0, 0, ay.resolution)
     cap = {
@@ -191,7 +200,7 @@ def run(src):
                 if rawc >= 2 and sent["n"] == 1: stats["ghosts"] += 1
                 band = next(i for i, lim in enumerate(HMM_PB) if st["p"] < lim)
                 if st["s1_new"] and st["s1"]:
-                    far = hm["s1"] and abs(st["s1"][0] - hm["s1"][0]) + abs(st["s1"][1] - hm["s1"][1]) > 300
+                    far = hm["s1"] and abs(st["s1"][0] - hm["s1"][0]) + abs(st["s1"][1] - hm["s1"][1]) > FAR
                     slot = 3 if far else 2 if hm["s1"] else 1
                     hm["s1"] = st["s1"]
                 else: slot = 0
@@ -276,7 +285,7 @@ def run(src):
                     px, py = two["pend"]; two["pend"] = None
                     two["pstep"] = step if abs(x - px) + abs(y - py) < step else 0   # move went on / spike went back
                     two["last"] = (x, y)
-                elif step > SPIKE2 and two["pstep"] < 15:
+                elif step > SPIKE2 and two["pstep"] < QUIET:
                     two["pend"] = (x, y); moved = False
                 else:
                     two["pstep"] = step; two["last"] = (x, y)
@@ -307,8 +316,7 @@ def run(src):
             if two["axis"] == "v": dx = 0
             elif two["axis"] == "h": dy = 0
             # acceleration: the gain depends on the finger speed
-            mm_s = two["spd"] / UNITS_MM
-            k = min(1.0, max(0.0, (mm_s - ACC_V0) / (ACC_V1 - ACC_V0)))
+            k = min(1.0, max(0.0, (two["spd"] - ACC_V0) / (ACC_V1 - ACC_V0)))
             g = ACC_SLOW + (ACC_FAST - ACC_SLOW) * k ** ACC_EXP
             cx, cy = two["cur"] if two["cur"] else two["out"]
             cx = min(axo.max, max(axo.min, cx + dx * g)); cy = min(ayo.max, max(ayo.min, cy + dy * g))
@@ -329,7 +337,7 @@ def run(src):
         if not st["touch"] and sent["touch"] and sent["n"] == 1 and len(hist) > 2:
             k = len(hist) - 1
             while k > 0 and now - hist[k - 1][0] <= ROLLBACK and hist[k - 1][3] >= hist[k][3] - 1: k -= 1
-            if hist[k][3] >= 100 and hist[k][3] - hist[-1][3] >= 12 and (hist[k][1], hist[k][2]) != (sent["x"], sent["y"]):
+            if hist[k][3] >= P_LIFT1 and hist[k][3] - hist[-1][3] >= 2 * P_FALL and (hist[k][1], hist[k][2]) != (sent["x"], sent["y"]):
                 out.write(e.EV_ABS, e.ABS_X, hist[k][1]); out.write(e.EV_ABS, e.ABS_Y, hist[k][2]); out.syn()
                 sent["x"], sent["y"] = hist[k][1], hist[k][2]; stats["rollbacks"] += 1
         if not st["touch"] or n != 1: del hist[:]
@@ -383,18 +391,25 @@ def run(src):
         except Exception: pass
         out.close()
 
-CALIBRATION = "/etc/tpfilter/calibration.json"
-def load_calibration(path=CALIBRATION):
-    """Values learned on this very pad by calibrate.py replace the built-in ones (which are from my pad)."""
-    global HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT
-    try:
-        import json
-        with open(path) as f: cal = json.load(f)
-    except OSError: return False
-    h = cal.get("hmm")
-    if h: HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT = h["count"], h["pb"], h["press"], h["slot"]
-    print("calibration from %s (%s)" % (path, cal.get("made", "?")), flush=True)
-    return True
+CALIBRATIONS = ["/etc/tpfilter/calibration.json",                                       # made on this pad by calibrate.py
+                os.path.join(os.path.dirname(os.path.realpath(__file__)), "calibration.default.json"),
+                "/usr/local/share/tpfilter/calibration.default.json"]                      # my pad, as a start
+def load_calibration(path=None):
+    """Read every pad-dependent number. Returns the path used; stops the program if there is none."""
+    global HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT, P_DOWN, P_SOFT, P_UP, P_OFF, P_DOWN2, P_UP2, P_LIFT1, P_LIFT2, P_FALL
+    import json
+    for p in ([path] if path else CALIBRATIONS):
+        try:
+            with open(p) as f: cal = json.load(f)
+        except OSError: continue
+        h, pr = cal["hmm"], cal["press"]
+        HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT = h["count"], h["pb"], h["press"], h["slot"]
+        P_DOWN, P_SOFT, P_UP, P_OFF, P_FALL = pr["down"], pr["soft"], pr["up"], pr["off"], pr["fall"]
+        P_DOWN2, P_UP2, P_LIFT1, P_LIFT2 = pr["down2"], pr["up2"], pr["lift1"], pr["lift2"]
+        note = "" if p == CALIBRATIONS[0] else "  (NOT made on this pad: run calibrate.py)"
+        print("calibration: %s, made %s%s" % (p, cal.get("made", "?"), note), flush=True)
+        return p
+    sys.exit("no calibration file found: run calibrate.py (looked in: %s)" % ", ".join(CALIBRATIONS))
 
 if __name__ == "__main__":
     load_calibration()

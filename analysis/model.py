@@ -7,13 +7,13 @@ Hidden state: 1 or 2 real fingers. Per frame the pad gives three weak clues:
 A two-state hidden Markov model (forward filter) adds the clues up over time."""
 import math, json, collections, sys
 from frames import *
-P_GATE = 95
-PB = [100, 110, 115, 120, 123, 125, 126, 999]     # pressure band limits
+P_MIN = 0     # frames below this pressure are "not touching"; train.py sets it from the recordings
+PB = []       # pressure band limits; train.py derives them from the recordings
 def feats(fr):
     """-> list of (t, (c, pb, j)) for frames that count as touching"""
     out = []; prev_s1 = None
     for f in fr:
-        if not f["touch"] or f["p"] < 60: prev_s1 = None; continue
+        if not f["touch"] or f["p"] < P_MIN: prev_s1 = None; continue
         c = min(f["n"], 3) or 1
         pb = next(i for i, lim in enumerate(PB) if f["p"] < lim)
         if f["s1_new"] and f["s1"] and None not in f["s1"]:
@@ -58,7 +58,7 @@ def rule(fr):
     """the timing rule of the current filter: 2 if count>=2 for 65 ms with a steady second finger; 1 after 100 ms of count 1"""
     out = []; state = 1; ct = None; pts = []; dn = None
     for f in fr:
-        if not f["touch"] or f["p"] < 60: state = 1; ct = None; dn = None; continue
+        if not f["touch"] or f["p"] < P_MIN: state = 1; ct = None; dn = None; continue
         if state == 1:
             if f["n"] >= 2:
                 if ct is None: ct = f["t"]; pts = []

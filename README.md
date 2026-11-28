@@ -83,6 +83,7 @@ Needs `python3-evdev` (Debian/Ubuntu/Mint: `apt install python3-evdev`).
 
 ```
 install -m 755 tpfilter.py /usr/local/sbin/tpfilter.py
+install -D -m 644 calibration.default.json /usr/local/share/tpfilter/calibration.default.json
 install -m 644 tpfilter.service /etc/systemd/system/tpfilter.service
 install -m 644 local-overrides.quirks /etc/libinput/local-overrides.quirks
 install -m 644 40-touchpad.conf /etc/X11/xorg.conf.d/40-touchpad.conf    # Xorg only
@@ -96,15 +97,19 @@ plain one-finger pad, so the ghosts do no harm there either.
 
 ## Tuning
 
-All numbers are constants at the top of `tpfilter.py`, each with a comment that says what it does and
-where it comes from. Restart with `systemctl restart tpfilter`.
+Nothing that depends on the pad is fixed in the code. Every pressure number and the finger-count model
+come from the calibration file (`/etc/tpfilter/calibration.json`, else `calibration.default.json`, which is
+my pad). Distances and speeds are given for a pad 2000 units wide and scaled to the range the pad reports.
+What is left at the top of `tpfilter.py` are times and behaviour choices (hold times, scroll gain, momentum),
+each with a comment. Restart with `systemctl restart tpfilter`.
 
 ## Limits
 
-- Made for one kind of pad: it reports one position, a pressure of 0-127 and a finger count (ALPS v3
-  "semi-multitouch"). The filter takes the first touchpad it finds, and `calibrate.py` learns the finger
-  model on it, but the pressure numbers at the top of `tpfilter.py` are from my pad. On a real
-  multi-touch pad this filter would make things worse: it passes on one position only.
+- Made for one kind of pad: it reports one position, a pressure and a finger count (ALPS v3
+  "semi-multitouch"). The filter takes the first touchpad it finds, and `calibrate.py` learns its numbers,
+  but on a real multi-touch pad this filter would make things worse: it passes on one position only.
+- Some thresholds are rules of thumb on top of measured values (for example "a touch ends 5 below the
+  level a near finger reaches"). They are in `analysis/train.py`.
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
 - No pinch or three-finger gestures: the pad cannot report them reliably.
 - Tested on Linux Mint 22.3 (Xorg, libinput 1.25, kernel 7.0).
