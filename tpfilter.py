@@ -54,7 +54,7 @@ PREDICT = 0.035      # s: between two real positions (the pad sends only ~34 per
                      # filter sends predicted ones every 10 ms, from the current speed, at most this far ahead
 ONE_LATE = 0.014     # s: with one finger the pad normally reports every 10 ms; later than this = fill in
 ONE_MIN_R = 300        # units/s: slower than this is "still", no prediction
-FOLLOW = 0.03        # s: how fast the scroll position follows the predicted one (smaller = more direct, rougher)
+WEIGHT = 0.045       # s: how far the scroll runs behind the fingers (more = softer and heavier, less = more direct)
 V_MIN_R = 150          # units/s (averaged): slower than this is "still", no prediction (else noise would tremble)
 # Mac-style scrolling:
 #  - acceleration: slow fingers scroll slowly and exactly, a fast swipe scrolls much farther than the fingers move
@@ -129,7 +129,7 @@ def run(src):
     hist = []     # recent one-finger output positions with their pressure, for the lift rollback
     glide = dict(on=False, vx=0.0, vy=0.0, t=0.0, x=0.0, y=0.0, last=0.0, hist=[])   # momentum after a two-finger swipe
     one = dict(x=0, y=0, t=0.0, v=(0.0, 0.0), pred=None)    # one-finger prediction state
-    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
+    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, fv=(0.0, 0.0), ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
 
     def gate(now):
         """The pad says 'touch' for a hovering finger too. Decide from pressure, and spot a lifting finger."""
@@ -301,7 +301,7 @@ def run(src):
         # --- two fingers: steady the one position the pad gives, and slow the scroll down a little ---
         if n == 2 and sent["n"] == 2 and not held["on"] and st["touch"]:
             if two["ref"] is None:
-                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)
+                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, fv=(0.0, 0.0), ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)
             if frame:
                 # spike gate (no lag in normal use): a big step right after a quiet frame waits one frame
                 lx, ly = two["last"] if two["last"] else (x, y)
@@ -338,9 +338,13 @@ def run(src):
             two["pred"] = (mx, my)
             # smooth follower: the scroll position glides toward the predicted one, so the steps stay even
             # when a real report corrects the prediction (that correction was the roughness)
-            if two["fol"] is None: two["fol"] = (mx, my); two["ft"] = now
-            kf = 1 - math.exp(-max(0.0, now - two["ft"]) / FOLLOW); two["ft"] = now
-            two["fol"] = (two["fol"][0] + (mx - two["fol"][0]) * kf, two["fol"][1] + (my - two["fol"][1]) * kf)
+            # It has "weight": a critically damped spring pulls it to the target, so it also speeds up and
+            # slows down softly. It runs about WEIGHT seconds behind the fingers.
+            if two["fol"] is None: two["fol"] = (mx, my); two["fv"] = (0.0, 0.0); two["ft"] = now
+            dt_ = min(0.03, max(0.0, now - two["ft"])); two["ft"] = now; w_ = 2.0 / WEIGHT
+            fx, fy = two["fol"]; vx_, vy_ = two["fv"]
+            vx_ += (w_ * w_ * (mx - fx) - 2 * w_ * vx_) * dt_; vy_ += (w_ * w_ * (my - fy) - 2 * w_ * vy_) * dt_
+            two["fv"] = (vx_, vy_); two["fol"] = (fx + vx_ * dt_, fy + vy_ * dt_)
             mx, my = two["fol"]
             pmx, pmy = two["pm"] if two["pm"] else (mx, my)
             dx, dy = mx - pmx, my - pmy; two["pm"] = (mx, my)
