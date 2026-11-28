@@ -18,6 +18,11 @@ Then:
 1. Log out and in again.
 2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter-calibrate`
 
+After the login there is a touchpad icon in the tray. Its menu switches the filter between **on**,
+**one finger only** (no two-finger scrolling, so nothing can scroll by mistake) and **off** (the touchpad as
+it is without the filter), starts the calibration, and opens the calibration report. The choice survives a
+restart. Without a tray: `echo -n off | nc -uU -w0 /run/tpfilter/ctl` (or `on`, `single`).
+
 To remove it: `sudo ./uninstall.sh`. If the filter ever stops, the real touchpad works again by itself.
 
 ## Is it for my touchpad?
@@ -97,6 +102,7 @@ scroll gain, momentum), each with a comment. After a change: `sudo systemctl res
 |---|---|
 | `tpfilter.py` | The filter. |
 | `evdev_lite.py` | The part of Linux's input interface that the filter needs, with the standard library only. |
+| `tptray.py`, `tpfilter-tray.desktop` | The tray icon (GTK 3), started with the desktop. It sends the mode to the filter's socket `/run/tpfilter/ctl` and reads `/run/tpfilter/state`. |
 | `calibrate.py`, `calibrate_show.py` | The guided recording and its fullscreen window (GTK 3). |
 | `analysis/train.py`, `model.py` | Turn recordings into the calibration file. |
 | `analysis/report.py` | The calibration report. |

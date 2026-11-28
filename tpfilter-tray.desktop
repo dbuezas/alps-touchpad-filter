@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Touchpad filter
+Comment=Tray icon: switch the touchpad filter on or off, calibrate
+Exec=/opt/tpfilter/tptray.py
+Icon=input-touchpad
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

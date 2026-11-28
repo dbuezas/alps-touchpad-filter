@@ -111,7 +111,18 @@ def run(src):
     }
     out = UInput(cap, name=src.name + SUFFIX, vendor=src.info.vendor, product=src.info.product, version=src.info.version,
                  bustype=src.info.bustype, input_props=[e.INPUT_PROP_POINTER])
-    src.grab()
+    grabbed = False
+    def set_grab(want):
+        nonlocal grabbed
+        if want and not grabbed: src.grab(); grabbed = True
+        elif not want and grabbed:
+            # let go: lift the virtual finger first, then give the real pad back to the desktop
+            if sent["touch"]:
+                out.write(e.EV_ABS, e.ABS_PRESSURE, 0); out.write(e.EV_KEY, e.BTN_TOUCH, 0)
+                out.write(e.EV_KEY, e.BTN_TOOL_FINGER, 0); out.write(e.EV_KEY, e.BTN_TOOL_DOUBLETAP, 0)
+                for c in (e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE): out.write(e.EV_KEY, c, 0)
+                out.syn(); sent.update(touch=0, n=0, p=0, bl=0, br=0, bm=0)
+            src.ungrab(); grabbed = False
     st = dict(x=0, y=0, p=0, touch=0, rawtouch=0, s1=None, s1_new=False, n=0, bl=0, br=0, bm=0)   # raw state from the pad
     sent = dict(x=None, y=None, p=None, touch=0, n=0, bl=0, br=0, bm=0)
     offx = offy = 0          # jump compensation, cleared when the finger lifts
@@ -246,6 +257,7 @@ def run(src):
                 if prob >= HMM_LO: hm["low"] = 0.0
                 elif not hm["low"]: hm["low"] = now
                 elif now - hm["low"] >= HMM_EXIT: n = 1; changed = True; cand["pos"] = None; hm["low"] = 0.0
+        if MODE == "single" and n == 2: n = 1; changed = False      # one-finger mode: never two
         # hold only while 2 fingers are probably becoming 1 (the position then jumps to the finger that is left)
         pending = bool(st["touch"]) and sent["n"] == 2 and n == 2 and hm["lp"] < 0
         # --- dropout jump compensation ---
@@ -401,11 +413,19 @@ def run(src):
             if sent[k] != st[k]: out.write(e.EV_KEY, c, st[k]); sent[k] = st[k]; ch = True
         if ch: out.syn()
 
+    set_grab(MODE != "off")
     try:
         while True:
             # wake up at least every 20 ms while a finger-count change is pending, so it can become stable
-            r, _, _ = select.select([src.fd], [], [], 0.01 if (st["rawtouch"] or glide["on"]) else 5)
+            fds = [src.fd] + ([CTL.fileno()] if CTL is not None else [])
+            r, _, _ = select.select(fds, [], [], 0.01 if (st["rawtouch"] or glide["on"]) else 5)
             now = time.monotonic()
+            if CTL is not None and CTL.fileno() in r:
+                poll_control(); set_grab(MODE != "off"); r = [x for x in r if x == src.fd]
+            if MODE == "off":
+                if r: src.read()                    # the real pad drives the desktop itself; drop our copy
+                glide["on"] = False; st["rawtouch"] = 0; eff["touch"] = 0
+                continue
             if not r:
                 if st["rawtouch"] or glide["on"]: emit(now)
             else:
@@ -429,9 +449,44 @@ def run(src):
                 if stats["frames"]: print("last minute: frames=%(frames)d ghosts_filtered=%(ghosts)d jumps_absorbed=%(jumps)d lifts_held=%(lifts)d glides=%(glides)d two_finger_starts=%(twos)d lift_rollbacks=%(rollbacks)d" % stats, flush=True)
                 stats = dict(ghosts=0, jumps=0, frames=0, lifts=0, glides=0, twos=0, rollbacks=0); stats_t = now
     finally:
-        try: src.ungrab()
+        try:
+            if grabbed: src.ungrab()
         except Exception: pass
         out.close()
+
+# ---- Control while running (used by the tray icon, tptray.py) ----
+# MODE: "on" = full filter; "single" = filter, but always one finger (no two-finger scrolling, no ghost can
+# ever scroll); "off" = the filter lets go of the pad, and the real pad works as if the filter was not there.
+MODE = "on"
+MODE_FILE = "/etc/tpfilter/mode"            # the chosen mode survives a restart
+CTL_PATH = "/run/tpfilter/ctl"              # a socket; anyone logged in may send "on", "single" or "off"
+STATE_PATH = "/run/tpfilter/state"          # what the filter is doing now, for the tray icon to read
+CTL = None
+STATE = {}
+
+def write_state(**kw):
+    STATE.update(kw); STATE["mode"] = MODE
+    try:
+        import json
+        with open(STATE_PATH + ".tmp", "w") as f: json.dump(STATE, f)
+        os.replace(STATE_PATH + ".tmp", STATE_PATH)
+    except OSError: pass
+
+def poll_control():
+    """Read commands from the socket. Returns True when the mode changed."""
+    global MODE
+    changed = False
+    while CTL is not None:
+        try: cmd = CTL.recv(32).decode("ascii", "replace").strip()
+        except (BlockingIOError, OSError): break
+        if cmd in ("on", "single", "off") and cmd != MODE:
+            MODE = cmd; changed = True
+            try:
+                with open(MODE_FILE, "w") as f: f.write(MODE + "\n")
+            except OSError: pass
+            print("mode:", MODE, flush=True)
+    if changed: write_state()
+    return changed
 
 TOTALS = {}         # how often each thing happened since the start (the replay test reads this)
 CALIBRATIONS = ["/etc/tpfilter/calibration.json",                                       # made on this pad by calibrate.py
@@ -454,10 +509,28 @@ def load_calibration(path=None):
         return p
     sys.exit("no calibration file found: run calibrate.py (looked in: %s)" % ", ".join(CALIBRATIONS))
 
+def open_control():
+    """The socket for the tray icon, and the mode chosen last time."""
+    global CTL, MODE
+    import socket
+    try:
+        with open(MODE_FILE) as f: m = f.read().strip()
+        if m in ("on", "single", "off"): MODE = m
+    except OSError: pass
+    try:
+        os.makedirs(os.path.dirname(CTL_PATH), exist_ok=True)
+        if os.path.exists(CTL_PATH): os.remove(CTL_PATH)
+        CTL = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); CTL.bind(CTL_PATH); CTL.setblocking(False)
+        os.chmod(CTL_PATH, 0o666)
+    except OSError as ex: print("no control socket (%s): the tray icon cannot switch modes" % ex, flush=True); CTL = None
+
 if __name__ == "__main__":
-    load_calibration()
+    used = load_calibration()
+    if len(sys.argv) <= 1: open_control()          # a filter started for one named pad (a test) takes no commands
+    write_state(calibration=used, own_calibration=used == CALIBRATIONS[0])
     while True:
         d = find(sys.argv[1] if len(sys.argv) > 1 else None)
         if d is None: time.sleep(2); continue
+        write_state(pad=d.name)
         try: run(d)
         except OSError as ex: print("pad went away (%s); waiting for it to come back" % ex, flush=True); time.sleep(1)
