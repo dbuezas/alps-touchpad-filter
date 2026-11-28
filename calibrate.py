@@ -16,6 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAD = "AlpsPS/2 ALPS GlidePoint"
 SETS = {
  "basic": [
+  ("edges", 20, "ONE finger: run it along the EDGES of the pad, round and round",
+   "Follow the outer border: top, right, bottom, left. This measures how far the pad reaches. Several rounds."),
   ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Press as you do in everyday use. Never lift the finger."),
   ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
   ("hover", 20, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
@@ -44,7 +46,6 @@ SETS = {
 # yellow = a little, green = enough), and the task goes on until 90 % is green, at most 3 times its time.
 COVER = {"one_move", "area_normal", "area_light", "area_hover", "area_taps", "area_two"}
 GX, GY, ENOUGH = 10, 7, 6
-X0, X1, Y0, Y1 = 100, 1850, 100, 1320     # the part of the 2000 x 1400 range that a finger really reaches
 
 def desktop_user(name):
     if name: return pwd.getpwnam(name)
@@ -55,6 +56,7 @@ def desktop_user(name):
 
 def record(steps, capdir, user):
     import evdev
+    sys.path.insert(0, os.path.join(HERE, "analysis")); import frames
     os.makedirs(capdir, exist_ok=True); os.makedirs("/tmp/tpcap", exist_ok=True); os.chmod("/tmp/tpcap", 0o755)
     def show(colour, big, small=""):
         with open("/tmp/tpcap/step.tmp", "w") as f: f.write("%s\n%s\n%s" % (colour, big, small))
@@ -88,6 +90,9 @@ def record(steps, capdir, user):
              "Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n"
              "Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop.")
         if wait_key() == "quit": raise KeyboardInterrupt
+        # the range a finger really reaches: measured by the "edges" task (or by earlier recordings);
+        # until then, the range the pad claims
+        ai = dict(dev.capabilities(absinfo=True)[3]); rng = frames.pad_range(capdir) or (ai[0].min, ai[0].max, ai[1].min, ai[1].max)
         i = 0
         while i < len(steps):
             name, secs, big, small = steps[i]
@@ -125,8 +130,9 @@ def record(steps, capdir, user):
                             elif ev.type == 3 and ev.code == 1: py = ev.value
                             elif ev.type == 1 and ev.code == 330: touching = bool(ev.value)
                             elif ev.type == 0 and ev.code == 0 and touching:
-                                cells[max(0, min(GY - 1, (py - Y0) * GY // (Y1 - Y0))) * GX + max(0, min(GX - 1, (px - X0) * GX // (X1 - X0)))] += 1
+                                cells[max(0, min(GY - 1, (py - rng[2]) * GY // max(1, rng[3] - rng[2]))) * GX + max(0, min(GX - 1, (px - rng[0]) * GX // max(1, rng[1] - rng[0])))] += 1
             print("recorded %-14s %6d events" % (name, n), flush=True)
+            if name == "edges": rng = frames.pad_range(capdir) or rng
             show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
             wait_key(0)                                       # forget keys pressed during the task
             i += 1

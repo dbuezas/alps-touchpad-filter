@@ -37,6 +37,25 @@ def load(name):
             s1_new = False
     return out
 
+def pad_range(capdir=None):
+    """The part of the pad's coordinate range that a finger really reaches: (x0, x1, y0, y1), or None.
+    Measured, not assumed: from the 'edges' recording (a finger run along all four edges) when there is one,
+    else from every recording in the folder."""
+    import frames as _self
+    old = _self.CAP
+    if capdir: _self.CAP = capdir
+    try:
+        names = ["edges"] if os.path.exists(os.path.join(_self.CAP, "edges.csv")) else \
+                sorted(f[:-4] for f in os.listdir(_self.CAP) if f.endswith(".csv")) if os.path.isdir(_self.CAP) else []
+        xs = []; ys = []
+        for n in names:
+            for f in load(n):
+                if f["touch"] and f["p"] >= 60: xs.append(f["x"]); ys.append(f["y"])
+        if len(xs) < 200: return None
+        xs.sort(); ys.sort(); q = lambda a, p: a[int(p * (len(a) - 1))]
+        return q(xs, 0.005), q(xs, 0.995), q(ys, 0.005), q(ys, 0.995)
+    finally: _self.CAP = old
+
 def runs(fr, pred):
     """maximal runs of consecutive frames where pred(frame) is true -> list of (i0, i1) inclusive"""
     r = []; a = None

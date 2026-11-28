@@ -67,7 +67,8 @@ on the laptop, with the desktop open and the charger plugged in:
 sudo python3 calibrate.py
 ```
 
-It shows 17 short tasks fullscreen (about 8 minutes). Each task waits until you press SPACE and turns green;
+It shows 18 short tasks fullscreen (about 9 minutes). The first one (a finger run along the edges) measures
+how far the pad really reaches; nothing about the pad's size is fixed in the code. Each task waits until you press SPACE and turns green;
 the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that must
 reach the whole pad show a live map of it, and go on until the map is green. The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
