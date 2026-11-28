@@ -380,7 +380,21 @@ def run(src):
         except Exception: pass
         out.close()
 
+CALIBRATION = "/etc/tpfilter/calibration.json"
+def load_calibration(path=CALIBRATION):
+    """Values learned on this very pad by calibrate.py replace the built-in ones (which are from my pad)."""
+    global HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT
+    try:
+        import json
+        with open(path) as f: cal = json.load(f)
+    except OSError: return False
+    h = cal.get("hmm")
+    if h: HMM_COUNT, HMM_PB, HMM_PRESS, HMM_SLOT = h["count"], h["pb"], h["press"], h["slot"]
+    print("calibration from %s (%s)" % (path, cal.get("made", "?")), flush=True)
+    return True
+
 if __name__ == "__main__":
+    load_calibration()
     while True:
         d = find()
         if d is None: time.sleep(2); continue

@@ -1,0 +1,133 @@
+#!/usr/bin/python3
+"""First-time calibration of the touchpad filter. Run on the laptop, as root, with the desktop open:
+
+    sudo python3 calibrate.py              # all tasks, about 8 minutes
+    sudo python3 calibrate.py --set area   # only the whole-pad tasks
+    sudo python3 calibrate.py --train-only # learn again from the recordings already made
+
+It shows each task fullscreen and waits: press SPACE when you are ready, the screen turns GREEN one second
+later and stays green while it records (R repeats the task before, Esc stops). It records the raw pad for
+each task into /var/lib/tpfilter/captures, learns the model from all recordings found there, writes
+/etc/tpfilter/calibration.json and restarts the filter, which reads that file at start.
+The filter is stopped while this runs, so the pointer acts strange during the recording."""
+import argparse, os, pwd, subprocess, sys, time, select
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAD = "AlpsPS/2 ALPS GlidePoint"
+SETS = {
+ "basic": [
+  ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Never lift the finger."),
+  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
+  ("hover", 15, "ONE finger: hold it just ABOVE the pad", "Do not touch. Move it around, very close to the surface."),
+  ("taps", 15, "ONE finger: tap about once per second", "Light, normal taps. In different places."),
+  ("two_still", 15, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
+  ("two_slow", 20, "TWO fingers: scroll SLOWLY up and down", "Do not lift the fingers."),
+  ("two_fast", 20, "TWO fingers: FAST swipes up and down", "Lift both fingers after each swipe."),
+  ("two_side", 15, "TWO fingers: scroll LEFT and RIGHT", "Do not lift the fingers."),
+  ("one_then_two", 20, "ONE finger moving. Add a SECOND finger for 2 seconds, lift it. Repeat.", "The first finger never lifts and keeps moving."),
+  ("click", 15, "ONE finger resting on the pad. Press the LEFT touchpad button once per second", "The resting finger tries to stay still."),
+ ],
+ "area": [
+  ("area_normal", 45, "ONE finger, NORMAL pressure: colour in the WHOLE pad", "Slow zigzag lines. Go right up to ALL four edges and into ALL corners. Do not lift."),
+  ("area_light", 35, "ONE finger, VERY LIGHT touch: colour in the WHOLE pad again", "As light as you would ever use it. All edges and corners. Do not lift."),
+  ("area_hover", 30, "ONE finger just ABOVE the pad: hover over the WHOLE pad", "Do not touch. Slow zigzag, all edges and corners, 1-2 mm above the surface."),
+  ("area_taps", 30, "ONE finger: TAP all over the pad", "Top, bottom, left, right, corners, middle. About 2 taps per second."),
+  ("area_two", 35, "TWO fingers: scroll up and down in DIFFERENT places", "Left side, middle, right side, near the top, near the bottom. Do not lift."),
+  ("two_side", 25, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
+  ("two_side_fast", 20, "TWO fingers: FAST swipes LEFT and RIGHT", "Lift both fingers after each swipe."),
+ ],
+}
+
+def desktop_user(name):
+    if name: return pwd.getpwnam(name)
+    if os.environ.get("SUDO_USER") and os.environ["SUDO_USER"] != "root": return pwd.getpwnam(os.environ["SUDO_USER"])
+    for d in sorted(os.listdir("/run/user")):                     # whoever has a login session
+        if d.isdigit() and int(d) >= 1000: return pwd.getpwuid(int(d))
+    sys.exit("no desktop user found: use --user NAME")
+
+def record(steps, capdir, user):
+    import evdev
+    os.makedirs(capdir, exist_ok=True); os.makedirs("/tmp/tpcap", exist_ok=True); os.chmod("/tmp/tpcap", 0o755)
+    def show(colour, big, small=""):
+        with open("/tmp/tpcap/step.tmp", "w") as f: f.write("%s\n%s\n%s" % (colour, big, small))
+        os.replace("/tmp/tpcap/step.tmp", "/tmp/tpcap/step.txt")
+    os.makedirs("/tmp/tpcap/in", exist_ok=True); os.chown("/tmp/tpcap/in", user.pw_uid, user.pw_gid)
+    def wait_key(timeout=None):
+        """the key the window reported: 'go', 'redo' or 'quit' (only these words are accepted)"""
+        t0 = time.monotonic()
+        while True:
+            try:
+                with open("/tmp/tpcap/in/key") as f: k = f.read(8).strip()
+                os.remove("/tmp/tpcap/in/key")
+                if k in ("go", "redo", "quit"): return k
+            except OSError: pass
+            if timeout is not None and time.monotonic() - t0 >= timeout: return None
+            if win.poll() is not None: return "quit"          # the window was closed
+            time.sleep(0.05)
+    show("", "Touchpad calibration", "Get ready ...")
+    subprocess.run(["install", "-m", "755", os.path.join(HERE, "calibrate_show.py"), "/tmp/tpcap/show.py"], check=True)
+    env = ["env", "DISPLAY=:0", "XAUTHORITY=%s/.Xauthority" % user.pw_dir, "XDG_RUNTIME_DIR=/run/user/%d" % user.pw_uid]
+    win = subprocess.Popen(["sudo", "-u", user.pw_name] + env + ["python3", "/tmp/tpcap/show.py"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "stop", "tpfilter"]); time.sleep(1)
+    try:
+        dev = next((d for d in map(evdev.InputDevice, evdev.list_devices()) if d.name == PAD), None)
+        if dev is None: sys.exit("touchpad '%s' not found" % PAD)
+        ac = open("/sys/class/power_supply/AC/online").read().strip() if os.path.exists("/sys/class/power_supply/AC/online") else "?"
+        i = 0
+        while i < len(steps):
+            name, secs, big, small = steps[i]
+            # 1) the instruction stays on screen until the person is ready
+            hint = "Read this and get your hand ready.\nPress SPACE to start. Recording begins 1 second later, when the screen turns GREEN."
+            if i > 0: hint += "\n(R = do the task before this one again.  Esc = stop the calibration)"
+            show("", "Task %d of %d:  %s" % (i + 1, len(steps), big), small + "\n\n" + hint)
+            k = wait_key()
+            if k == "quit": raise KeyboardInterrupt
+            if k == "redo" and i > 0: i -= 1; continue
+            show("yellow", "Get ready ...", big); time.sleep(1.0)
+            while dev.read_one() is not None: pass           # drop what came in before the start
+            # 2) record
+            t0 = time.monotonic(); n = 0
+            with open(os.path.join(capdir, name + ".csv"), "w") as f:
+                f.write("# step=%s ac=%s secs=%d\n" % (name, ac, secs))
+                while True:
+                    left = secs - (time.monotonic() - t0)
+                    if left <= 0: break
+                    show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1))
+                    r, _, _ = select.select([dev.fd], [], [], 0.2)
+                    if r:
+                        for ev in dev.read():
+                            f.write("%.6f,%d,%d,%d\n" % (ev.timestamp(), ev.type, ev.code, ev.value)); n += 1
+            print("recorded %-14s %6d events" % (name, n), flush=True)
+            show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
+            wait_key(0)                                       # forget keys pressed during the task
+            i += 1
+        show("", "Done. Thank you!", "Learning from the recordings ..."); time.sleep(2)
+    finally:
+        show("quit", ""); time.sleep(0.5); win.terminate()
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--set", choices=["all", "basic", "area"], default="all")
+    ap.add_argument("--dir", default="/var/lib/tpfilter/captures")
+    ap.add_argument("--out", default="/etc/tpfilter/calibration.json")
+    ap.add_argument("--user", help="the desktop user (default: the one who ran sudo)")
+    ap.add_argument("--train-only", action="store_true")
+    a = ap.parse_args()
+    if os.geteuid() != 0: sys.exit("run this as root (sudo)")
+    try:
+      try:
+          if not a.train_only:
+              steps = SETS["basic"] + SETS["area"] if a.set == "all" else SETS[a.set]
+              seen = {}                                   # a later task with the same name replaces the earlier one
+              for s in steps: seen[s[0]] = s
+              record(list(seen.values()), a.dir, desktop_user(a.user))
+          sys.path.insert(0, os.path.join(HERE, "analysis"))
+          import train
+          cal = train.calibrate(a.dir)
+          os.makedirs(os.path.dirname(a.out), exist_ok=True)
+          import json
+          with open(a.out, "w") as f: json.dump(cal, f, indent=1)
+          print("wrote", a.out)
+      except KeyboardInterrupt: print("stopped: nothing was learned, the old calibration stays")
+    finally:
+        subprocess.run(["systemctl", "restart", "tpfilter"])

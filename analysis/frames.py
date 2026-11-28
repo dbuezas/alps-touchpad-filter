@@ -13,7 +13,8 @@ def load(name):
     st = dict(x=0, y=0, p=0, touch=0, f=0, d=0, tr=0, q=0, bl=0, br=0)
     slot = 0; mt = {0: [None, None], 1: [None, None]}; ids = {0: -1, 1: -1}; s1_new = False
     out = []; t0 = None
-    for row in csv.reader(open(os.path.join(CAP, name + ".csv"))):
+    import frames as _self                      # so that a changed frames.CAP is used
+    for row in csv.reader(open(os.path.join(_self.CAP, name + ".csv"))):
         if row[0].startswith("#"): continue
         t, ty, co, v = float(row[0]), int(row[1]), int(row[2]), int(row[3])
         if t0 is None: t0 = t
