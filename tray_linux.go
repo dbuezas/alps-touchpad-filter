@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"strings"
 	"time"
 
 	"fyne.io/systray"
@@ -202,9 +203,9 @@ func trayReady() {
 				if u, err := user.Current(); err == nil {
 					name = u.Username
 				}
-				exec.Command("pkexec", self, "calibrate", "--user", name).Start()
+				go startAndTell("The calibration did not start", "pkexec", self, "calibrate", "--user", name)
 			case <-report.ClickedCh:
-				exec.Command("xdg-open", ReportPath).Start()
+				go startAndTell("The report did not open", "xdg-open", ReportPath)
 			case <-quit.ClickedCh:
 				systray.Quit()
 				return
@@ -213,4 +214,28 @@ func trayReady() {
 			}
 		}
 	}()
+}
+
+// startAndTell runs a command and waits for it (so it does not stay behind as a zombie). If it fails, it says
+// so in a desktop notification: a menu click that silently does nothing is the worst case.
+// pkexec exits with 126 when the person closes the password dialog; that is not an error.
+func startAndTell(what string, name string, args ...string) {
+	var errOut bytes.Buffer
+	cmd := exec.Command(name, args...)
+	cmd.Stderr = &errOut
+	err := cmd.Run()
+	if err == nil {
+		return
+	}
+	if ee, ok := err.(*exec.ExitError); ok && name == "pkexec" && ee.ExitCode() == 126 {
+		return
+	}
+	msg := strings.TrimSpace(errOut.String())
+	if msg == "" {
+		msg = err.Error()
+	}
+	if len(msg) > 300 {
+		msg = msg[len(msg)-300:]
+	}
+	exec.Command("notify-send", "-i", "dialog-error", what, msg).Run()
 }
