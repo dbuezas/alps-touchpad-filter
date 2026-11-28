@@ -54,6 +54,7 @@ PREDICT = 0.035      # s: between two real positions (the pad sends only ~34 per
                      # filter sends predicted ones every 10 ms, from the current speed, at most this far ahead
 ONE_LATE = 0.014     # s: with one finger the pad normally reports every 10 ms; later than this = fill in
 ONE_MIN_R = 300        # units/s: slower than this is "still", no prediction
+FOLLOW = 0.03        # s: how fast the scroll position follows the predicted one (smaller = more direct, rougher)
 V_MIN_R = 150          # units/s (averaged): slower than this is "still", no prediction (else noise would tremble)
 # Mac-style scrolling:
 #  - acceleration: slow fingers scroll slowly and exactly, a fast swipe scrolls much farther than the fingers move
@@ -63,6 +64,7 @@ ACC_EXP = 1.3
 #  - momentum: after a fast swipe the page glides on and slows down; a new touch stops it
 COAST_START_R = 500    # output units/s needed at lift to start gliding
 COAST_STOP_R = 60      # glide ends below this speed
+GLIDE_WAIT = 0.30    # s: the fingers may take this long to leave the pad after the last good report of the swipe
 COAST_TAU = 0.35     # s: the glide speed falls to 37 % in this time
 OUT_PAD_R = 6000       # the virtual pad is this much larger on every side, so a glide never hits its edge
 FAR_R = 300          # a second-finger position that moves this far in one frame is a ghost
@@ -70,7 +72,7 @@ QUIET_R = 15         # a frame that moved less than this was "quiet" (for the sp
 # All distances and speeds above with _R are for a pad that is 2000 units wide; run() scales them to the pad.
 # Two methods taken from Chrome OS's touchpad library (libgestures):
 LAND = 0.08          # s after a touch starts in which a fast pressure RISE also holds the pointer (finger still landing)
-SNAP_DIST_R = 40       # units (1.4 mm) of two-finger travel before the scroll direction is decided
+SNAP_DIST_R = 70       # units (2.4 mm) of two-finger travel before the scroll direction is decided
 SNAP_V, SNAP_H = 50, 30   # degrees: within 50 of vertical = only up/down; within 30 of horizontal = only sideways
 CLICK_HOLD = 0.075   # s to hold the pointer around a click, ONLY on a pad whose surface is the button ("buttonpad"):
                      # there the press shakes the finger. A pad with separate buttons does not need it.
@@ -127,7 +129,7 @@ def run(src):
     hist = []     # recent one-finger output positions with their pressure, for the lift rollback
     glide = dict(on=False, vx=0.0, vy=0.0, t=0.0, x=0.0, y=0.0, last=0.0, hist=[])   # momentum after a two-finger swipe
     one = dict(x=0, y=0, t=0.0, v=(0.0, 0.0), pred=None)    # one-finger prediction state
-    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
+    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
 
     def gate(now):
         """The pad says 'touch' for a hovering finger too. Decide from pressure, and spot a lifting finger."""
@@ -185,21 +187,26 @@ def run(src):
             if gy != sent["y"]: out.write(e.EV_ABS, e.ABS_Y, gy)
             if (gx, gy) != (sent["x"], sent["y"]): out.syn(); sent["x"], sent["y"] = gx, gy
             return
-        if not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < 0.15:
+        if not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < GLIDE_WAIT:
             # the speed of the swipe: the SECOND fastest report of the last 150 ms. The very last report is
             # often already slower (the fingers are leaving), and a single report can be a jump (one finger
             # left first), so neither the last one nor the fastest one may decide alone.
-            hs = sorted((h for h in glide["hist"] if now - h[0] <= 0.15), key=lambda h: abs(h[1]) + abs(h[2]))
+            hs = sorted((h for h in glide["hist"] if glide["t"] - h[0] <= 0.15), key=lambda h: abs(h[1]) + abs(h[2]))
             glide["vx"], glide["vy"] = (hs[-2][1], hs[-2][2]) if len(hs) >= 2 else (0.0, 0.0)
+            sp = lambda h: abs(h[1]) + abs(h[2])
+            if hs and (len(hs) < 2 or sp(hs[-2]) < 0.2 * sp(hs[-1])) and now - eff["t0"] < 0.35:
+                # a very short swipe (the whole touch was shorter than 0.35 s): only one report really moved.
+                # Use it, a little slower to be safe. After a longer touch, one moving report is a lift artefact.
+                glide["vx"], glide["vy"] = 0.7 * hs[-1][1], 0.7 * hs[-1][2]
             ref = abs(glide["vx"]) + abs(glide["vy"])
             mv = [h for h in hs if abs(h[1]) + abs(h[2]) > 0.2 * ref]                    # the reports that really moved
             agree = sum(1 for h in mv if h[1] * glide["vx"] + h[2] * glide["vy"] > 0)     # ... and went the same way
-            if agree < 0.6 * len(mv): glide["vx"] = glide["vy"] = 0.0
-            why = "few reports" if len(hs) < 2 else "directions differ" if agree < 0.6 * len(mv) else \
+            if agree < 0.5 * len(mv): glide["vx"] = glide["vy"] = 0.0
+            why = "few reports" if not hs else "directions differ" if agree < 0.5 * len(mv) else \
                   "too slow" if abs(glide["vx"]) + abs(glide["vy"]) < COAST_START else "glide"
             TOTALS["lift2: " + why] = TOTALS.get("lift2: " + why, 0) + 1
             del glide["hist"][:]
-        if (not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < 0.15
+        if (not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < GLIDE_WAIT
                 and abs(glide["vx"]) + abs(glide["vy"]) >= COAST_START and not (st["bl"] or st["br"] or st["bm"])):
             glide.update(on=True, x=float(sent["x"]), y=float(sent["y"]), last=now); stats["glides"] += 1
             TOTALS["glides"] = TOTALS.get("glides", 0) + 1
@@ -294,7 +301,7 @@ def run(src):
         # --- two fingers: steady the one position the pad gives, and slow the scroll down a little ---
         if n == 2 and sent["n"] == 2 and not held["on"] and st["touch"]:
             if two["ref"] is None:
-                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)
+                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, fol=None, ft=0.0, pm=None, trav=(0.0, 0.0), spd=0.0)
             if frame:
                 # spike gate (no lag in normal use): a big step right after a quiet frame waits one frame
                 lx, ly = two["last"] if two["last"] else (x, y)
@@ -329,12 +336,21 @@ def run(src):
                 if two["v"][0] and (mx - two["pred"][0]) * two["v"][0] < 0: mx = two["pred"][0]
                 if two["v"][1] and (my - two["pred"][1]) * two["v"][1] < 0: my = two["pred"][1]
             two["pred"] = (mx, my)
+            # smooth follower: the scroll position glides toward the predicted one, so the steps stay even
+            # when a real report corrects the prediction (that correction was the roughness)
+            if two["fol"] is None: two["fol"] = (mx, my); two["ft"] = now
+            kf = 1 - math.exp(-max(0.0, now - two["ft"]) / FOLLOW); two["ft"] = now
+            two["fol"] = (two["fol"][0] + (mx - two["fol"][0]) * kf, two["fol"][1] + (my - two["fol"][1]) * kf)
+            mx, my = two["fol"]
             pmx, pmy = two["pm"] if two["pm"] else (mx, my)
             dx, dy = mx - pmx, my - pmy; two["pm"] = (mx, my)
             two["trav"] = (two["trav"][0] + dx, two["trav"][1] + dy)
             if two["axis"] is None and abs(two["trav"][0]) + abs(two["trav"][1]) >= SNAP_DIST:
                 ang = math.degrees(math.atan2(abs(two["trav"][0]), abs(two["trav"][1])))   # 0 = up/down, 90 = sideways
                 two["axis"] = "v" if ang <= SNAP_V else ("h" if ang >= 90 - SNAP_H else "free")
+            tx_, ty_ = abs(two["trav"][0]), abs(two["trav"][1])
+            if two["axis"] == "v" and tx_ > 2 * ty_ and tx_ > 3 * SNAP_DIST: two["axis"] = "h"     # it was a sideways scroll after all
+            elif two["axis"] == "h" and ty_ > 2 * tx_ and ty_ > 3 * SNAP_DIST: two["axis"] = "v"
             if two["axis"] == "v": dx = 0
             elif two["axis"] == "h": dy = 0
             # acceleration: the gain depends on the finger speed
