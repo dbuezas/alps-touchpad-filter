@@ -6,7 +6,7 @@ import html, math, os, statistics as S, sys
 import frames, model
 
 GX, GY = 10, 7          # heatmap cells across the pad
-W, H = 2000, 1400       # pad units
+X0, X1, Y0, Y1 = 100, 1850, 100, 1320     # the part of the 2000 x 1400 range that a finger really reaches
 
 def have(name): return os.path.exists(os.path.join(frames.CAP, name + ".csv"))
 def load_all(names): return [f for n in names if have(n) for f in frames.load(n)]
@@ -14,7 +14,7 @@ def load_all(names): return [f for n in names if have(n) for f in frames.load(n)
 def grid(fr, cond, fn, min_n=6):
     cells = [[[] for _ in range(GX)] for _ in range(GY)]
     for f in fr:
-        if cond(f): cells[min(GY - 1, f["y"] * GY // (H + 1))][min(GX - 1, f["x"] * GX // (W + 1))].append(f["p"])
+        if cond(f): cells[max(0, min(GY - 1, (f["y"] - Y0) * GY // (Y1 - Y0)))][max(0, min(GX - 1, (f["x"] - X0) * GX // (X1 - X0)))].append(f["p"])
     return [[fn(sorted(c)) if len(c) >= min_n else None for c in row] for row in cells]
 def pct(q): return lambda c: c[min(len(c) - 1, int(q * len(c)))]
 

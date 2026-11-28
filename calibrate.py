@@ -40,6 +40,12 @@ SETS = {
  ],
 }
 
+# Tasks that must reach every part of the pad: the screen shows a live map of the pad (grey = not visited yet,
+# yellow = a little, green = enough), and the task goes on until 90 % is green, at most 3 times its time.
+COVER = {"one_move", "area_normal", "area_light", "area_hover", "area_taps", "area_two"}
+GX, GY, ENOUGH = 10, 7, 6
+X0, X1, Y0, Y1 = 100, 1850, 100, 1320     # the part of the 2000 x 1400 range that a finger really reaches
+
 def desktop_user(name):
     if name: return pwd.getpwnam(name)
     if os.environ.get("SUDO_USER") and os.environ["SUDO_USER"] != "root": return pwd.getpwnam(os.environ["SUDO_USER"])
@@ -95,18 +101,31 @@ def record(steps, capdir, user):
             while dev.read_one() is not None: pass           # drop what came in before the start
             # 2) the clock starts when the finger reaches the pad (for the hover task: comes near it)
             show("green", "GO:  " + big, small + "\n\nThe %d seconds start when you touch the pad." % secs)
+            cover = name in COVER; cells = [0] * (GX * GY); px = py = 0; touching = False
+            def cov_line():
+                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
+            if cover: show("green", "GO:  " + big, small + "\n\nGrey = not visited yet. Make the whole map green. It starts when you touch the pad." + cov_line())
             select.select([dev.fd], [], [])
             t0 = time.monotonic(); n = 0
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
                 f.write("# step=%s ac=%s secs=%d\n" % (name, ac, secs))
                 while True:
                     left = secs - (time.monotonic() - t0)
-                    if left <= 0: break
-                    show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1))
+                    done = 100 * sum(c >= ENOUGH for c in cells) // len(cells)
+                    if left <= 0 and (not cover or done >= 90 or left <= -2 * secs): break
+                    if cover:
+                        note = "%d seconds left" % int(left + 1) if left > 0 else "Time is up, but the map is not green yet: fill the grey and yellow areas"
+                        show("green", "RECORDING:  " + big, small + "\n%d %% of the pad covered.  %s" % (done, note) + cov_line())
+                    else: show("green", "RECORDING:  " + big, small + "\n\n%d seconds left" % int(left + 1))
                     r, _, _ = select.select([dev.fd], [], [], 0.2)
                     if r:
                         for ev in dev.read():
                             f.write("%.6f,%d,%d,%d\n" % (ev.timestamp(), ev.type, ev.code, ev.value)); n += 1
+                            if ev.type == 3 and ev.code == 0: px = ev.value
+                            elif ev.type == 3 and ev.code == 1: py = ev.value
+                            elif ev.type == 1 and ev.code == 330: touching = bool(ev.value)
+                            elif ev.type == 0 and ev.code == 0 and touching:
+                                cells[max(0, min(GY - 1, (py - Y0) * GY // (Y1 - Y0))) * GX + max(0, min(GX - 1, (px - X0) * GX // (X1 - X0)))] += 1
             print("recorded %-14s %6d events" % (name, n), flush=True)
             show("red", "STOP", "Task %d of %d is done. Take your hand off the pad." % (i + 1, len(steps))); time.sleep(1.5)
             wait_key(0)                                       # forget keys pressed during the task

@@ -8,19 +8,38 @@ w = Gtk.Window(); w.fullscreen(); w.set_keep_above(True)
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30); box.set_valign(Gtk.Align.CENTER)
 big = Gtk.Label(); small = Gtk.Label(); big.set_line_wrap(True); small.set_line_wrap(True)
 big.set_justify(Gtk.Justification.CENTER); small.set_justify(Gtk.Justification.CENTER)
-box.pack_start(big, False, False, 0); box.pack_start(small, False, False, 0); w.add(box)
+pad = Gtk.DrawingArea(); pad.set_size_request(560, 400); pad.set_halign(Gtk.Align.CENTER)
+cov = [None]            # (columns, rows, "0120..."): 0 = not visited, 1 = a little, 2 = enough
+def draw(_a, cr):
+    if not cov[0]: return
+    gx, gy, cells = cov[0]; cw, ch = 560 / gx, 400 / gy
+    for i, c in enumerate(cells[:gx * gy]):
+        x, y = i % gx, i // gx
+        cr.set_source_rgb(*{"0": (.22, .22, .25), "1": (.85, .65, .1), "2": (.2, .75, .3)}.get(c, (.22, .22, .25)))
+        cr.rectangle(x * cw + 2, y * ch + 2, cw - 4, ch - 4); cr.fill()
+    cr.set_source_rgb(1, 1, 1); cr.set_line_width(2); cr.rectangle(1, 1, 558, 398); cr.stroke()
+pad.connect("draw", draw)
+box.pack_start(big, False, False, 0); box.pack_start(small, False, False, 0); box.pack_start(pad, False, False, 0); w.add(box)
 last = [None]
 def tick():
     try: t = open("/tmp/tpcap/step.txt").read()
     except OSError: return True
     if t == last[0]: return True
     last[0] = t
-    P = t.split("\n") + ["", ""]; L = [P[0], P[1], "\n".join(P[2:]).strip()]
+    P = t.split("\n") + ["", ""]
+    c = [l for l in P if l.startswith("@cov ")]
+    P = [l for l in P if not l.startswith("@cov ")]
+    if c:
+        try: _, gx, gy, cells = c[0].split(" "); cov[0] = (int(gx), int(gy), cells)
+        except ValueError: cov[0] = None
+    else: cov[0] = None
+    pad.set_visible(bool(cov[0])); pad.queue_draw()
+    L = [P[0], P[1], "\n".join(P[2:]).strip()]
     if L[0] == "quit": Gtk.main_quit(); return False
     w.override_background_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(*{"red": (.75, .1, .1, 1), "green": (.05, .45, .15, 1), "yellow": (.6, .45, 0, 1)}.get(L[0], (.1, .1, .15, 1))))
     esc = GLib.markup_escape_text
-    big.set_markup('<span foreground="white" font="38" weight="bold">%s</span>' % esc(L[1]))
-    small.set_markup('<span foreground="white" font="22">%s</span>' % esc(L[2]))
+    big.set_markup('<span foreground="white" font="%d" weight="bold">%s</span>' % (26 if cov[0] else 38, esc(L[1])))
+    small.set_markup('<span foreground="white" font="%d">%s</span>' % (16 if cov[0] else 22, esc(L[2])))
     return True
 def key(_w, ev):
     name = Gdk.keyval_name(ev.keyval) or ""

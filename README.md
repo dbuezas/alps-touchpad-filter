@@ -68,7 +68,8 @@ sudo python3 calibrate.py
 ```
 
 It shows 17 short tasks fullscreen (about 8 minutes). Each task waits until you press SPACE and turns green;
-the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. The recordings go to
+the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that must
+reach the whole pad show a live map of it, and go on until the map is green. The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
 It then opens `/var/lib/tpfilter/report.html`: heatmaps of the pressure over the pad, the pressure curves
