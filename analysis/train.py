@@ -4,7 +4,7 @@ import math, os, time
 import frames, model
 
 NEAR = ["near"]                       # a finger close to the pad, not touching
-ONE = ["one_normal", "one_strokes", "click"]
+ONE = ["one_normal", "one_strokes"]
 
 def q(v, f):
     v = sorted(v); return v[min(len(v) - 1, int(f * len(v)))]

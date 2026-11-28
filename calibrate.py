@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """First-time calibration of the touchpad filter. Run on the laptop, as root, with the desktop open:
 
-    sudo python3 calibrate.py                    # all 11 tasks, about 5 minutes
+    sudo python3 calibrate.py                    # all 10 tasks, about 5 minutes
     sudo python3 calibrate.py --only near,taps   # do some tasks again
     sudo python3 calibrate.py --train-only # learn again from the recordings already made
 
@@ -21,7 +21,6 @@ TASKS = [
   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."),
  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."),
  ("taps", 25, "ONE finger: TAP all over the pad", "Light, normal taps. Top, bottom, left, right, corners, middle. About 2 taps per second."),
- ("click", 15, "ONE finger resting on the pad. Press the LEFT touchpad button once per second", "The resting finger tries to stay still."),
  ("two_still", 12, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
  ("two_slow", 30, "TWO fingers: scroll SLOWLY up and down, in different places", "Left side, middle, right side. Keep BOTH fingers on the pad the whole time."),
  ("two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),

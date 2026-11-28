@@ -10,7 +10,7 @@ What: grab the real pad, and offer a clean virtual pad ("<name> filtered") to th
   - touch is decided from pressure (hover is ignored),
   - the number of fingers comes from a small statistical model learned from recordings (pad count,
     pressure, how the second-finger slot moves), not from the pad's own unreliable count,
-  - the pointer is held still while a finger lands or lifts, while 2 fingers become 1, and around a click,
+  - the pointer is held still while a finger lands or lifts, and while 2 fingers become 1,
   - position jumps after data gaps and jumps to "the other finger" are absorbed,
   - late reports are filled in with predicted positions,
   - two-finger scrolling: spike rejection, direction lock, acceleration and momentum.
@@ -67,9 +67,8 @@ OUT_PAD_R = 6000       # the virtual pad is this much larger on every side, so a
 FAR_R = 300          # a second-finger position that moves this far in one frame is a ghost
 QUIET_R = 15         # a frame that moved less than this was "quiet" (for the spike check)
 # All distances and speeds above with _R are for a pad that is 2000 units wide; run() scales them to the pad.
-# Three methods taken from Chrome OS's touchpad library (libgestures):
+# Two methods taken from Chrome OS's touchpad library (libgestures):
 LAND = 0.08          # s after a touch starts in which a fast pressure RISE also holds the pointer (finger still landing)
-CLICK_HOLD = 0.075   # s to hold the pointer around a button press or release (the press shakes the finger)
 SNAP_DIST_R = 40       # units (1.4 mm) of two-finger travel before the scroll direction is decided
 SNAP_V, SNAP_H = 50, 30   # degrees: within 50 of vertical = only up/down; within 30 of horizontal = only sideways
 SETTLE = 0.15        # s to hold the pointer after two fingers became one
@@ -238,8 +237,6 @@ def run(src):
         if changed:
             held["reanchor"] = True
             if sent["n"] == 2 and n == 1: held["until"] = now + SETTLE
-        if st["touch"] and (st["bl"], st["br"], st["bm"]) != (sent["bl"], sent["br"], sent["bm"]):
-            held["until"] = max(held["until"], now + CLICK_HOLD)
         want = bool(st["touch"]) and sent["touch"] and sent["x"] is not None and (
             eff["lifting"] or eff["landing"] or pending or now < held["until"])
         if want and not held["on"]:

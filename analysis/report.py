@@ -71,7 +71,7 @@ def hist(fr, cond):
 def write(capdir, cal, out):
     frames.CAP = capdir
     RNG[:] = cal.get("range") or frames.pad_range(capdir) or RNG
-    one = load_all(["one_normal", "one_strokes", "click"]); light = load_all(["one_light"])
+    one = load_all(["one_normal", "one_strokes"]); light = load_all(["one_light"])
     near = load_all(["near"]); two = load_all(["two_still", "two_slow", "two_side"])
     t1 = lambda f: f["touch"] and f["p"] >= 60
     P = ['<!doctype html><meta charset="utf-8"><title>Touchpad calibration</title><style>body{font:15px/1.45 system-ui,sans-serif;max-width:1180px;margin:24px auto;padding:0 16px;color:#222;background:#fafafa}'
