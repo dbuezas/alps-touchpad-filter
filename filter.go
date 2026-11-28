@@ -49,8 +49,14 @@ const (
 	SNAP_V, SNAP_H = 50, 30 // degrees: within 50 of vertical = only up/down; within 30 of horizontal = only sideways
 	CLICK_HOLD     = 0.075  // s to hold the pointer around a click, only on a pad whose surface is the button
 	SETTLE         = 0.15   // s to hold the pointer after two fingers became one
-	GAP            = 0.05   // s without data that counts as a dropout
-	JUMP_R         = 150    // a move this big right after a dropout is not a real move
+	// The desktop (libinput) makes a right click from two fingers that touch and leave within 180 ms and move
+	// less than 1.3 mm. A short fast scroll can look like that, because the scroll gain and the soft follower
+	// make the output move less than the fingers. So when the fingers really moved, the virtual fingers stay
+	// down until TAP_GUARD after the touch began: then it is too long to be a tap.
+	TAP_GUARD  = 0.20 // s
+	TAP_MOVE_R = 45   // units (1.5 mm) the two fingers must move to count as a scroll, not a tap
+	GAP        = 0.05 // s without data that counts as a dropout
+	JUMP_R     = 150  // a move this big right after a dropout is not a real move
 )
 
 // All distances and speeds with _R are for a pad that is 2000 units wide; NewFilter scales them to the pad.
@@ -138,7 +144,7 @@ type Filter struct {
 	Axo, Ayo AbsInfo // the virtual pad's range
 	Ap       AbsInfo
 
-	jump, jump2, spike2, oneMin, vMin, coastStart, coastStop, snapDist, accV0, accV1, far, quiet float64
+	jump, jump2, spike2, oneMin, vMin, coastStart, coastStop, snapDist, accV0, accV1, far, quiet, tapMove float64
 
 	st struct { // raw state from the pad
 		x, y, p         int
@@ -153,7 +159,12 @@ type Filter struct {
 		touch, n    int
 		bl, br, bm  int
 	}
-	offx, offy int // jump compensation, cleared when the finger lifts
+	offx, offy int     // jump compensation, cleared when the finger lifts
+	vt0        float64 // when the virtual touch began
+	moved2     bool    // the fingers of this touch moved (so its end must not look like a two-finger tap)
+	startHas   bool    // where this touch began (the pad's position, jumps removed)
+	sx, sy     int
+	relPending bool // the fingers left, but the virtual fingers stay down a moment (see TAP_GUARD)
 	hm         struct {
 		lp         float64
 		s1x, s1y   int
@@ -232,6 +243,7 @@ func NewFilter(cal *Calibration, ax, ay, ap AbsInfo, clickpad bool, out Sink) *F
 	f.jump, f.jump2, f.spike2, f.oneMin, f.vMin = JUMP_R*u, JUMP2_R*u, SPIKE2_R*u, ONE_MIN_R*u, V_MIN_R*u
 	f.coastStart, f.coastStop, f.snapDist = COAST_START_R*u, COAST_STOP_R*u, SNAP_DIST_R*u
 	f.accV0, f.accV1, f.far, f.quiet = ACC_V0_R*u, ACC_V1_R*u, FAR_R*u, QUIET_R*u
+	f.tapMove = TAP_MOVE_R * u
 	pad := int32(OUT_PAD_R * u)
 	f.Axo = AbsInfo{ax.Value, ax.Min - pad, ax.Max + pad, 0, 0, ax.Resolution}
 	f.Ayo = AbsInfo{ay.Value, ay.Min - pad, ay.Max + pad, 0, 0, ay.Resolution}
@@ -244,7 +256,7 @@ func NewFilter(cal *Calibration, ax, ay, ap AbsInfo, clickpad bool, out Sink) *F
 }
 
 // Active says if the filter needs a call every 10 ms (a finger is on the pad, or the page is gliding).
-func (f *Filter) Active() bool { return f.st.rawtouch != 0 || f.glide.on }
+func (f *Filter) Active() bool { return f.st.rawtouch != 0 || f.glide.on || f.relPending }
 
 // Feed takes one event from the pad. At the end of a report (SYN) it writes the clean report.
 func (f *Filter) Feed(ev Event, now float64) {
@@ -441,7 +453,7 @@ func (f *Filter) Emit(now float64, frame bool) {
 		}
 		return
 	}
-	lifted2 := st.touch == 0 && sent.touch != 0 && sent.n == 2 && now-glide.t < GLIDE_WAIT
+	lifted2 := !f.relPending && st.touch == 0 && sent.touch != 0 && sent.n == 2 && now-glide.t < GLIDE_WAIT
 	if lifted2 {
 		// the speed of the swipe: the SECOND fastest report of the last 150 ms. The very last report is
 		// often already slower (the fingers are leaving), and a single report can be a jump (one finger
@@ -498,6 +510,11 @@ func (f *Filter) Emit(now float64, frame bool) {
 		held.on, held.until = false, 0
 		return
 	}
+	// a scroll that moved must not end like a tap (see TAP_GUARD): keep the virtual fingers down a moment
+	f.relPending = st.touch == 0 && sent.touch != 0 && sent.n == 2 && f.moved2 && now < f.vt0+TAP_GUARD
+	if f.relPending {
+		return
+	}
 	// --- how many fingers? a two-state hidden Markov model (see analysis/model.py) ---
 	n := sent.n
 	changed := false
@@ -509,6 +526,7 @@ func (f *Filter) Emit(now float64, frame bool) {
 		if sent.n == 0 {
 			n = 1
 			f.resetHmm()
+			f.moved2, f.startHas = false, false
 		}
 		if frame {
 			rawc := 0
@@ -637,6 +655,14 @@ func (f *Filter) Emit(now float64, frame bool) {
 	}
 	x := clampI(st.x+f.offx, axMin, axMax)
 	y := clampI(st.y+f.offy, ayMin, ayMax)
+	if st.touch != 0 {
+		if !f.startHas {
+			f.startHas, f.sx, f.sy = true, x, y
+		}
+		if float64(absI(x-f.sx)+absI(y-f.sy)) >= f.tapMove {
+			f.moved2 = true
+		}
+	}
 	if held.on {
 		x, y = held.x, held.y
 	}
@@ -685,6 +711,7 @@ func (f *Filter) Emit(now float64, frame bool) {
 			cx, cy, curHas := two.cx, two.cy, two.curHas
 			*two = twoState{refHas: true, outx: sent.x, outy: sent.y, curHas: curHas, cx: cx, cy: cy}
 		}
+
 		if frame {
 			// spike gate (no lag in normal use): a big step right after a quiet frame waits one frame
 			lx, ly := x, y
@@ -885,6 +912,9 @@ func (f *Filter) Emit(now float64, frame bool) {
 	}
 	sent.p, sent.hasP = p, true
 	if sent.touch != st.touch {
+		if st.touch != 0 {
+			f.vt0 = now
+		}
 		out.Write(EV_KEY, BTN_TOUCH, int32(st.touch))
 		sent.touch = st.touch
 		ch = true
