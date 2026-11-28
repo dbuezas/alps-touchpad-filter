@@ -71,21 +71,22 @@ def hist(fr, cond):
 def write(capdir, cal, out):
     frames.CAP = capdir
     RNG[:] = cal.get("range") or frames.pad_range(capdir) or RNG
+    model.PB = cal["hmm"]["pb"]; model.P_MIN = cal["press"]["off"]       # the same bands and limits as the filter
     one = load_all(["one_normal", "one_strokes"]); light = load_all(["one_light"])
     near = load_all(["near"]); two = load_all(["two_still", "two_slow", "two_side"])
-    t1 = lambda f: f["touch"] and f["p"] >= 60
+    t1 = lambda f: f["touch"] and f["p"] >= cal["press"]["off"]
     P = ['<!doctype html><meta charset="utf-8"><title>Touchpad calibration</title><style>body{font:15px/1.45 system-ui,sans-serif;max-width:1180px;margin:24px auto;padding:0 16px;color:#222;background:#fafafa}'
          'figure{display:inline-block;vertical-align:top;margin:10px 14px 18px 0}figcaption{font-size:13px;color:#444;max-width:520px;margin-bottom:6px}h2{margin-top:34px;border-bottom:1px solid #ccc}svg{background:#fff;border:1px solid #ddd}</style>',
          '<h1>Touchpad calibration report</h1><p>Made %s from the recordings in <code>%s</code>. The pad is drawn as you see it from above; numbers are the pad\'s pressure value (0-127). The maps cover the full range the pad reports (x %d-%d, y %d-%d); cells that no finger can reach stay grey.</p>' % ((html.escape(cal.get("made", "?")), html.escape(capdir)) + tuple(RNG))]
     # --- 1) pressure over the pad ---
     P.append("<h2>1. Pressure in each area of the pad</h2><p>If these maps are not even, the pad is more sensitive in some places than in others. Grey cells had too few samples.</p>")
     g_one = grid(one, lambda f: t1(f) and f["n"] == 1, pct(0.5)); P.append(heat("One finger, normal pressure", "median pressure", g_one, 95, 125))
-    if light: g_l = grid(light, lambda f: f["touch"] and f["p"] >= 40, pct(0.5)); P.append(heat("One finger, very light touch", "median pressure", g_l, 80, 125))
+    if light: g_l = grid(light, lambda f: f["touch"], pct(0.5)); P.append(heat("One finger, very light touch", "median pressure", g_l, 80, 125))
     g_near = grid(near, lambda f: f["touch"], pct(0.9)) if near else None
     if near: P.append(heat("Near, not touching (finger on 1 mm cardboard)", "90th percentile: what a hovering finger can reach", g_near, 0, 110))
     if two: P.append(heat("Two fingers", "median pressure (126 = the pad's maximum)", grid(two, lambda f: f["touch"] and f["n"] >= 2, pct(0.5)), 100, 127))
     if light and near:
-        g_lo = grid(light, lambda f: f["touch"] and f["p"] >= 40, pct(0.1))
+        g_lo = grid(light, lambda f: f["touch"], pct(0.1))
         m = [[None if a is None or b is None else a - b for a, b in zip(ra, rb)] for ra, rb in zip(g_lo, g_near)]
         P.append(heat("Room between 'near' and 'light touch'", "lightest touches (10th percentile) minus near (90th). Blue or below 0 = the pad cannot tell them apart there", m, -15, 40))
     if cal.get("pmap"):
