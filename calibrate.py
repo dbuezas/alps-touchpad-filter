@@ -10,13 +10,13 @@ recording starts when you touch the pad (R repeats the task before, Esc stops). 
 each task into /var/lib/tpfilter/captures, learns the model from all recordings found there, writes
 /etc/tpfilter/calibration.json and restarts the filter, which reads that file at start. Then it opens
 /var/lib/tpfilter/report.html: heatmaps and curves of what it found.
-The filter is stopped while this runs, so the pointer acts strange during the recording."""
+The filter is stopped while this runs, and the pad does not move the pointer: use the keyboard."""
 import argparse, os, pwd, subprocess, sys, time, select
 HERE = os.path.dirname(os.path.realpath(__file__))       # realpath: it is started through a symlink
 # Each task records one kind of use that the learning step needs. name, seconds, what to do, details.
 TASKS = [
  ("one_normal", 45, "ONE finger, as in everyday use: move over the WHOLE pad", "Slow zigzag lines, out to all four edges and into all corners. Do not lift."),
- ("one_light", 35, "ONE finger, VERY LIGHT touch: move over the WHOLE pad", "As light as you would ever use it. All edges and corners. Do not lift."),
+ ("one_light", 35, "ONE finger, VERY LIGHT touch: move over the WHOLE pad", "Barely touch it, with the fingertip only: as light as you would ever use the pad. All edges and corners. Do not lift."),
  ("near", 35, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."),
  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."),
@@ -85,6 +85,7 @@ def record(steps, capdir, user, name=None, only=None):
         dev = tpfilter.find(name)
         if dev is None: sys.exit("no touchpad found (use --device NAME; see: libinput list-devices)")
         print("touchpad:", dev.name, flush=True)
+        dev.grab()      # the pad belongs to the calibration now: it does not move the pointer or click on the desktop
         ac = open("/sys/class/power_supply/AC/online").read().strip() if os.path.exists("/sys/class/power_supply/AC/online") else "?"
         show("", "Touchpad calibration: %d short tasks" % len(steps),
              "You need:\n- the charger plugged in (that is when the pad is at its worst)\n"
@@ -111,7 +112,10 @@ def record(steps, capdir, user, name=None, only=None):
             show("green", "GO:  " + big, small + "\n\nThe %d seconds start when you touch the pad." % secs)
             cover = name in COVER; cells = [0] * (GX * GY); px = py = pz = 0; touching = False
             def cov_line():
-                return "\n@cov %d %d %s" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells)) if cover else ""
+                if not cover: return ""
+                fx = (px - rng[0]) / max(1, rng[1] - rng[0]) if touching and pz > 0 else -1
+                fy = (py - rng[2]) / max(1, rng[3] - rng[2]) if touching and pz > 0 else -1
+                return "\n@cov %d %d %s %.3f %.3f" % (GX, GY, "".join("0" if c == 0 else "1" if c < ENOUGH else "2" for c in cells), fx, fy)
             if cover: show("green", "GO:  " + big, small + "\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad. Press SPACE when you are done." + cov_line())
             select.select([dev.fd], [], [])
             t0 = time.monotonic(); n = 0; phase = -1; again = False

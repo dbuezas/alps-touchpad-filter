@@ -13,15 +13,20 @@ big.set_justify(Gtk.Justification.CENTER); small.set_justify(Gtk.Justification.C
 for lab, chars in ((big, 46), (small, 80)): lab.set_max_width_chars(chars); lab.set_width_chars(chars); lab.set_xalign(0.5)
 PW, PH = 360, 250       # size of the pad map on screen (it must fit under the text on a 768-pixel-high screen)
 pad = Gtk.DrawingArea(); pad.set_size_request(PW, PH); pad.set_halign(Gtk.Align.CENTER)
-cov = [None]            # (columns, rows, "0120..."): 0 = not visited, 1 = a little, 2 = enough
+cov = [None]            # (columns, rows, "0120...", finger x, finger y): cells 0 = not visited, 1 = a little,
+                        # 2 = enough; the finger position is 0..1 across the pad, or -1 when it is not on the pad
 def draw(_a, cr):
     if not cov[0]: return
-    gx, gy, cells = cov[0]; cw, ch = PW / gx, PH / gy
+    gx, gy, cells, fx, fy = cov[0]; cw, ch = PW / gx, PH / gy
     for i, c in enumerate(cells[:gx * gy]):
         x, y = i % gx, i // gx
         cr.set_source_rgb(*{"0": (.22, .22, .25), "1": (.85, .65, .1), "2": (.2, .75, .3)}.get(c, (.22, .22, .25)))
         cr.rectangle(x * cw + 2, y * ch + 2, cw - 4, ch - 4); cr.fill()
     cr.set_source_rgb(1, 1, 1); cr.set_line_width(2); cr.rectangle(1, 1, PW - 2, PH - 2); cr.stroke()
+    if fx >= 0:                      # where the finger is right now
+        import math
+        cr.set_source_rgb(1, 1, 1); cr.arc(fx * PW, fy * PH, 9, 0, 2 * math.pi); cr.fill()
+        cr.set_source_rgb(0, 0, 0); cr.set_line_width(2); cr.arc(fx * PW, fy * PH, 9, 0, 2 * math.pi); cr.stroke()
 pad.connect("draw", draw)
 box.pack_start(big, False, False, 0); box.pack_start(pad, False, False, 0); box.pack_start(small, False, False, 0); w.add(box)
 last = [None]
@@ -34,7 +39,7 @@ def tick():
     c = [l for l in P if l.startswith("@cov ")]
     P = [l for l in P if not l.startswith("@cov ")]
     if c:
-        try: _, gx, gy, cells = c[0].split(" "); cov[0] = (int(gx), int(gy), cells)
+        try: _, gx, gy, cells, fx, fy = c[0].split(" "); cov[0] = (int(gx), int(gy), cells, float(fx), float(fy))
         except ValueError: cov[0] = None
     else: cov[0] = None
     pad.set_visible(bool(cov[0])); pad.queue_draw()
@@ -56,9 +61,11 @@ def key(_w, ev):
     return True
 w.connect("key-press-event", key)
 def grab():
+    # no mouse pointer over this window: the map shows where the finger is
+    w.get_window().set_cursor(Gdk.Cursor.new_for_display(Gdk.Display.get_default(), Gdk.CursorType.BLANK_CURSOR))
     # take the keyboard, so SPACE reaches this window even if the window manager did not give it the focus
     w.present()
     seat = Gdk.Display.get_default().get_default_seat()
     ok = seat.grab(w.get_window(), Gdk.SeatCapabilities.KEYBOARD, True, None, None, None, None) == Gdk.GrabStatus.SUCCESS
     return not ok          # try again until it works
-GLib.timeout_add(30, tick); w.show_all(); GLib.timeout_add(200, grab); Gtk.main()
+GLib.timeout_add(25, tick); w.show_all(); GLib.timeout_add(200, grab); Gtk.main()
