@@ -47,8 +47,10 @@ def replay(name):
     tpfilter.load_calibration(os.path.join(HERE, "..", "calibration.default.json"))
     tpfilter.UInput = Out; tpfilter.time = types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda x: None)
     tpfilter.select = types.SimpleNamespace(select=select); tpfilter.print = lambda *a, **k: None
+    tpfilter.TOTALS.clear()
     try: tpfilter.run(Src())
     except Stop: pass
+    replay.totals = dict(tpfilter.TOTALS)
     return out, e
 
 def summarize(name):
@@ -90,11 +92,21 @@ def summarize(name):
             if lastp[k] is not None: cur += abs(v - lastp[k])
             lastp[k] = v
     per.sort()
-    return dict(per_touch_median=per[len(per) // 2] if per else 0, touches=touches, twos=twos, two_pct=100 * two_time / max(touch_time, 1e-9), delays=delays, path=path, still=still, n_out=sum(1 for o in out if o[1] == 0))
+    # smoothness while two fingers are down: share of 10 ms steps in which the output did not move although
+    # the scroll was going on (a still step between two moving ones = a visible stutter)
+    ys = []; cur = None; two_on = 0; last_t = None
+    for t, ty, co, v in out:
+        if ty == e.EV_KEY and co == e.BTN_TOOL_DOUBLETAP: two_on = v
+        elif ty == e.EV_ABS and co in (e.ABS_X, e.ABS_Y) and two_on: cur = (cur or 0) + 1
+        elif ty == 0 and two_on:
+            ys.append((t, cur or 0)); cur = 0
+    gaps = [b[0] - a[0] for a, b in zip(ys, ys[1:]) if b[0] - a[0] < 0.2]
+    stutter = 100.0 * sum(1 for g in gaps if g > 0.018) / max(1, len(gaps))
+    return dict(stutter=stutter, glides=replay.totals.get("glides", 0), per_touch_median=per[len(per) // 2] if per else 0, touches=touches, twos=twos, two_pct=100 * two_time / max(touch_time, 1e-9), delays=delays, path=path, still=still, n_out=sum(1 for o in out if o[1] == 0))
 
 if __name__ == "__main__":
-    print("%-13s %-8s %-9s %-9s %-10s %-9s %s" % ("capture", "touches", "move/touch", "2f starts", "2f time %", "out frames", "delay touch->two (ms)"))
+    print("%-13s %-8s %-9s %-7s %-9s %-9s %-10s %-9s %s" % ("capture", "touches", "glides", "stutter%", "move/touch", "2f starts", "2f time %", "out frames", "delay touch->two (ms)"))
     for nm in STEPS:
         if not os.path.exists(os.path.join(CAP, nm + ".csv")): continue
         r = summarize(nm)
-        print("%-13s %-8d %-9d %-9d %-10.1f %-9d %s" % (nm, r["touches"], r["per_touch_median"], r["twos"], r["two_pct"], r["n_out"], r["delays"][:12]))
+        print("%-13s %-8d %-9d %-7.0f %-9d %-9d %-10.1f %-9d %s" % (nm, r["touches"], r["glides"], r["stutter"], r["per_touch_median"], r["twos"], r["two_pct"], r["n_out"], r["delays"][:12]))

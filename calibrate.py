@@ -168,6 +168,7 @@ if __name__ == "__main__":
     ap.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
     a = ap.parse_args()
     if os.geteuid() != 0: sys.exit("run this as root (sudo)")
+    restarted = False
     try:
       try:
           if not a.train_only:
@@ -183,13 +184,24 @@ if __name__ == "__main__":
           # a page that shows what was found: heatmaps of the pad, curves, the model at work
           import report
           rep_path = os.path.join(os.path.dirname(a.dir.rstrip("/")), "report.html")
+          cal["active"] = True       # for the report's first line
           report.write(a.dir, cal, rep_path); os.chmod(rep_path, 0o644)
           print("wrote", rep_path)
+          # the new calibration is used from now on: restart the filter, check that it runs, and say so
+          subprocess.run(["systemctl", "restart", "tpfilter"]); time.sleep(2)
+          ok = subprocess.run(["systemctl", "is-active", "--quiet", "tpfilter"]).returncode == 0
+          print("the filter is running with the new calibration" if ok else "the filter did NOT start: journalctl -u tpfilter -n 20")
+          restarted = True
           if not a.no_open:
               u = desktop_user(a.user)
+              uenv = ["sudo", "-u", u.pw_name, "env", "DISPLAY=:0", "XAUTHORITY=%s/.Xauthority" % u.pw_dir,
+                      "XDG_RUNTIME_DIR=/run/user/%d" % u.pw_uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % u.pw_uid]
+              subprocess.run(uenv + ["notify-send", "-t", "15000", "Touchpad calibration finished" if ok else "Touchpad calibration: problem",
+                                     "The filter is running with the new calibration." if ok else "The filter did not start."],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
               subprocess.Popen(["sudo", "-u", u.pw_name, "env", "DISPLAY=:0", "XAUTHORITY=%s/.Xauthority" % u.pw_dir,
                                 "XDG_RUNTIME_DIR=/run/user/%d" % u.pw_uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus" % u.pw_uid,
                                 "xdg-open", rep_path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
       except KeyboardInterrupt: print("stopped: nothing was learned, the old calibration stays")
     finally:
-        subprocess.run(["systemctl", "restart", "tpfilter"])
+        if not restarted: subprocess.run(["systemctl", "restart", "tpfilter"])

@@ -54,7 +54,7 @@ PREDICT = 0.035      # s: between two real positions (the pad sends only ~34 per
                      # filter sends predicted ones every 10 ms, from the current speed, at most this far ahead
 ONE_LATE = 0.014     # s: with one finger the pad normally reports every 10 ms; later than this = fill in
 ONE_MIN_R = 300        # units/s: slower than this is "still", no prediction
-PREDICT_MIN_R = 12     # units per frame: slower than this is "still", no prediction (else noise would tremble)
+V_MIN_R = 150          # units/s (averaged): slower than this is "still", no prediction (else noise would tremble)
 # Mac-style scrolling:
 #  - acceleration: slow fingers scroll slowly and exactly, a fast swipe scrolls much farther than the fingers move
 ACC_SLOW, ACC_FAST = 0.6, 3.0     # scroll gain at slow and at fast finger speed
@@ -97,8 +97,8 @@ def run(src):
     ay = AbsInfo(ay.value, ay.min, ay.max, 0, 0, ay.resolution or round((ay.max - ay.min) / 50))
     clickpad = e.INPUT_PROP_BUTTONPAD in src.input_props()     # the surface itself is the button
     U = (ax.max - ax.min) / 2000.0     # this pad's units per "reference unit"
-    JUMP, JUMP2, SPIKE2, ONE_MIN, PREDICT_MIN, COAST_START, COAST_STOP, SNAP_DIST, ACC_V0, ACC_V1, FAR, QUIET = [
-        v * U for v in (JUMP_R, JUMP2_R, SPIKE2_R, ONE_MIN_R, PREDICT_MIN_R, COAST_START_R, COAST_STOP_R, SNAP_DIST_R,
+    JUMP, JUMP2, SPIKE2, ONE_MIN, V_MIN, COAST_START, COAST_STOP, SNAP_DIST, ACC_V0, ACC_V1, FAR, QUIET = [
+        v * U for v in (JUMP_R, JUMP2_R, SPIKE2_R, ONE_MIN_R, V_MIN_R, COAST_START_R, COAST_STOP_R, SNAP_DIST_R,
                         ACC_V0_R, ACC_V1_R, FAR_R, QUIET_R)]
     OUT_PAD = int(OUT_PAD_R * U)
     axo = AbsInfo(ax.value, ax.min - OUT_PAD, ax.max + OUT_PAD, 0, 0, ax.resolution)
@@ -125,9 +125,9 @@ def run(src):
     eff = dict(touch=0, lifting=False, prev_p=0, t0=0.0, landing=False, landed=True, soft=0.0, below=0.0)
     held = dict(on=False, x=0, y=0, reanchor=False, until=0.0)   # "hold the pointer still" state
     hist = []     # recent one-finger output positions with their pressure, for the lift rollback
-    glide = dict(on=False, vx=0.0, vy=0.0, t=0.0, x=0.0, y=0.0, last=0.0)   # momentum after a two-finger swipe
+    glide = dict(on=False, vx=0.0, vy=0.0, t=0.0, x=0.0, y=0.0, last=0.0, hist=[])   # momentum after a two-finger swipe
     one = dict(x=0, y=0, t=0.0, v=(0.0, 0.0), pred=None)    # one-finger prediction state
-    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
+    two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
 
     def gate(now):
         """The pad says 'touch' for a hovering finger too. Decide from pressure, and spot a lifting finger."""
@@ -185,9 +185,24 @@ def run(src):
             if gy != sent["y"]: out.write(e.EV_ABS, e.ABS_Y, gy)
             if (gx, gy) != (sent["x"], sent["y"]): out.syn(); sent["x"], sent["y"] = gx, gy
             return
+        if not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < 0.15:
+            # the speed of the swipe: the SECOND fastest report of the last 150 ms. The very last report is
+            # often already slower (the fingers are leaving), and a single report can be a jump (one finger
+            # left first), so neither the last one nor the fastest one may decide alone.
+            hs = sorted((h for h in glide["hist"] if now - h[0] <= 0.15), key=lambda h: abs(h[1]) + abs(h[2]))
+            glide["vx"], glide["vy"] = (hs[-2][1], hs[-2][2]) if len(hs) >= 2 else (0.0, 0.0)
+            ref = abs(glide["vx"]) + abs(glide["vy"])
+            mv = [h for h in hs if abs(h[1]) + abs(h[2]) > 0.2 * ref]                    # the reports that really moved
+            agree = sum(1 for h in mv if h[1] * glide["vx"] + h[2] * glide["vy"] > 0)     # ... and went the same way
+            if agree < 0.6 * len(mv): glide["vx"] = glide["vy"] = 0.0
+            why = "few reports" if len(hs) < 2 else "directions differ" if agree < 0.6 * len(mv) else \
+                  "too slow" if abs(glide["vx"]) + abs(glide["vy"]) < COAST_START else "glide"
+            TOTALS["lift2: " + why] = TOTALS.get("lift2: " + why, 0) + 1
+            del glide["hist"][:]
         if (not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < 0.15
                 and abs(glide["vx"]) + abs(glide["vy"]) >= COAST_START and not (st["bl"] or st["br"] or st["bm"])):
             glide.update(on=True, x=float(sent["x"]), y=float(sent["y"]), last=now); stats["glides"] += 1
+            TOTALS["glides"] = TOTALS.get("glides", 0) + 1
             offx = offy = 0; held["on"] = False; held["until"] = 0.0
             return
         # --- how many fingers? a two-state hidden Markov model (see analysis/model.py) ---
@@ -279,7 +294,7 @@ def run(src):
         # --- two fingers: steady the one position the pad gives, and slow the scroll down a little ---
         if n == 2 and sent["n"] == 2 and not held["on"] and st["touch"]:
             if two["ref"] is None:
-                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)
+                two.update(ref=(x, y), out=(sent["x"], sent["y"]), axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), ema=(0.0, 0.0), inst=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)
             if frame:
                 # spike gate (no lag in normal use): a big step right after a quiet frame waits one frame
                 lx, ly = two["last"] if two["last"] else (x, y)
@@ -295,12 +310,16 @@ def run(src):
                 # speed for the prediction, from the last two real positions
                 if moved:
                     dt = now - two["pt"] if two["pt"] else 0
-                    if 0.005 < dt < 0.08 and step >= PREDICT_MIN: two["v"] = ((x - lx) / dt, (y - ly) / dt)
-                    else: two["v"] = (0.0, 0.0)
+                    # speed: averaged over the last few reports, so that slow scrolling is predicted too
+                    # (one report alone is too noisy for that)
+                    inst = ((x - lx) / dt, (y - ly) / dt) if 0.005 < dt < 0.08 else (0.0, 0.0)
+                    two["inst"] = inst
+                    two["ema"] = (0.5 * two["ema"][0] + 0.5 * inst[0], 0.5 * two["ema"][1] + 0.5 * inst[1])
+                    two["v"] = two["ema"] if abs(two["ema"][0]) + abs(two["ema"][1]) >= V_MIN else (0.0, 0.0)
                     if 0.005 < dt < 0.08: two["spd"] = 0.5 * two["spd"] + 0.5 * step / dt
                     else: two["spd"] = 0.0
                     two["pt"] = now
-                else: two["v"] = (0.0, 0.0)
+                else: two["v"] = (0.0, 0.0); two["ema"] = (0.0, 0.0); two["inst"] = (0.0, 0.0)
             lx, ly = two["last"] if two["last"] else (x, y)
             ahead = min(max(0.0, now - two["pt"]), PREDICT) if two["pt"] else 0.0
             mx, my = lx + two["v"][0] * ahead, ly + two["v"][1] * ahead
@@ -325,8 +344,8 @@ def run(src):
             cx = min(axo.max, max(axo.min, cx + dx * g)); cy = min(ayo.max, max(ayo.min, cy + dy * g))
             two["cur"] = (cx, cy)
             if frame:   # remember the output speed: used for the glide if the fingers lift now
-                vx = 0 if two["axis"] == "v" else two["v"][0] * g; vy = 0 if two["axis"] == "h" else two["v"][1] * g
-                glide.update(vx=vx, vy=vy, t=now)
+                vx = 0 if two["axis"] == "v" else two["inst"][0] * g; vy = 0 if two["axis"] == "h" else two["inst"][1] * g
+                glide["hist"].append((now, vx, vy)); del glide["hist"][:-12]; glide["t"] = now
             x = int(round(cx)); y = int(round(cy))
         elif n == 2 and held["on"] and two["ref"] is not None:
             two.update(ref=None, cur=None)     # position was held: start again from where the output is
@@ -394,6 +413,7 @@ def run(src):
         except Exception: pass
         out.close()
 
+TOTALS = {}         # how often each thing happened since the start (the replay test reads this)
 CALIBRATIONS = ["/etc/tpfilter/calibration.json",                                       # made on this pad by calibrate.py
                 os.path.join(os.path.dirname(os.path.realpath(__file__)), "calibration.default.json"),
                 "/usr/local/share/tpfilter/calibration.default.json"]                      # my pad, as a start
