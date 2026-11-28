@@ -67,8 +67,8 @@ on the laptop, with the desktop open and the charger plugged in:
 sudo python3 calibrate.py
 ```
 
-It shows 17 short tasks fullscreen (about 8 minutes). Each task waits until you press SPACE, turns green
-while it records, and says STOP at the end; R repeats the task before, Esc stops. The recordings go to
+It shows 17 short tasks fullscreen (about 8 minutes). Each task waits until you press SPACE and turns green;
+the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. The recordings go to
 `/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
 `--set area` runs only the whole-pad tasks, `--train-only` learns again from the recordings already made.

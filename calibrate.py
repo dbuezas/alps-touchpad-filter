@@ -5,8 +5,8 @@
     sudo python3 calibrate.py --set area   # only the whole-pad tasks
     sudo python3 calibrate.py --train-only # learn again from the recordings already made
 
-It shows each task fullscreen and waits: press SPACE when you are ready, the screen turns GREEN one second
-later and stays green while it records (R repeats the task before, Esc stops). It records the raw pad for
+It shows each task fullscreen and waits: press SPACE when you have read it, the screen turns GREEN, and the
+recording starts when you touch the pad (R repeats the task before, Esc stops). It records the raw pad for
 each task into /var/lib/tpfilter/captures, learns the model from all recordings found there, writes
 /etc/tpfilter/calibration.json and restarts the filter, which reads that file at start.
 The filter is stopped while this runs, so the pointer acts strange during the recording."""
@@ -77,15 +77,16 @@ def record(steps, capdir, user):
         while i < len(steps):
             name, secs, big, small = steps[i]
             # 1) the instruction stays on screen until the person is ready
-            hint = "Read this and get your hand ready.\nPress SPACE to start. Recording begins 1 second later, when the screen turns GREEN."
+            hint = "Press SPACE when you have read this. The screen turns GREEN,\nand the recording starts when you touch the pad."
             if i > 0: hint += "\n(R = do the task before this one again.  Esc = stop the calibration)"
             show("", "Task %d of %d:  %s" % (i + 1, len(steps), big), small + "\n\n" + hint)
             k = wait_key()
             if k == "quit": raise KeyboardInterrupt
             if k == "redo" and i > 0: i -= 1; continue
-            show("yellow", "Get ready ...", big); time.sleep(1.0)
             while dev.read_one() is not None: pass           # drop what came in before the start
-            # 2) record
+            # 2) the clock starts when the finger reaches the pad (for the hover task: comes near it)
+            show("green", "GO:  " + big, small + "\n\nThe %d seconds start when you touch the pad." % secs)
+            select.select([dev.fd], [], [])
             t0 = time.monotonic(); n = 0
             with open(os.path.join(capdir, name + ".csv"), "w") as f:
                 f.write("# step=%s ac=%s secs=%d\n" % (name, ac, secs))
