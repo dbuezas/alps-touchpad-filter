@@ -75,7 +75,7 @@ Every minute with activity, the filter logs what it did: `journalctl -u tpfilter
 
 ## Calibration
 
-`sudo tpfilter calibrate` shows 10 short tasks (11 on a pad whose surface is the button) on a full-screen
+`sudo tpfilter calibrate` shows 16 short tasks (17 on a pad whose surface is the button) on a full-screen
 page in your browser. You need the charger plugged in, and thin cardboard of about 1 mm (a cereal box)
 for the "near" task.
 
@@ -84,6 +84,7 @@ for the "near" task.
 - Some tasks are guided: the screen says what to do right now (TAP, PUT DOWN, LIFT, SWIPE UP ...) and
   counts the seconds.
 - Tasks that should reach the whole pad show a live map of where the finger has been.
+- The two-finger tap tasks have no clock: they count your taps and end by themselves.
 
 At the end it learns from the recordings, writes `/etc/tpfilter/calibration.json`, restarts the filter,
 checks that it runs, and opens a report (`/var/lib/tpfilter/report.html`): heatmaps of the pressure over
@@ -132,9 +133,14 @@ finger in the air.
 ## Limits
 
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
-- **The two fingers must be side by side.** With the fingers diagonal, or one above the other, the pad
-  reports a lower pressure than for one finger and its finger count flickers; the filter then sees two
-  fingers only 39 % and 19 % of the time (`captures/two_diagonal.csv`, `two_stacked.csv`). Open work.
+- **Two fingers work best side by side.** With the fingers diagonal, or one above the other, the pad
+  reports a lower pressure than for one finger and its finger count flickers. The filter then uses the
+  lighter two-finger limits as soon as the pad itself counts two. With my calibration and the real libinput
+  (`tpfilter libinput-check`): 11 of 18 two-finger taps give a right click (8 before); a diagonal scroll is
+  seen as two fingers 78 % of the time (44 % before). Some taps cannot be saved: the pad reports one finger
+  for the whole tap.
+- A very short, very light two-finger stroke (about 1 mm in 0.15 s) looks like a two-finger tap and can give
+  a right click.
 - In a session with many ghost fingers (about 3 per second) the filter still starts a few false two-finger
   gestures: 6 in about 80 s of my oldest recordings. The limit is in `filter_test.go`.
 - A finger on 1 mm cardboard reads almost like a very light touch on my pad, so "near" and "light" cannot

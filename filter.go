@@ -50,7 +50,10 @@ const (
 	CLICK_HOLD     = 0.075  // s to hold the pointer around a click, only on a pad whose surface is the button
 	SETTLE         = 0.15   // s to hold the pointer after two fingers became one
 	GAP            = 0.05   // s without data that counts as a dropout
-	JUMP_R         = 150    // a move this big right after a dropout is not a real move
+	YOUNG          = 0.15   // s: in a touch younger than this, a second finger needs no "undo" step
+	GLIDE_MIN_R    = 60     // units (2 mm) the fingers must have travelled for a glide: a tap's jitter must not
+	// start one (the glide keeps the virtual fingers down, and then the desktop sees no tap, so no right click)
+	JUMP_R = 150 // a move this big right after a dropout is not a real move
 )
 
 // All distances and speeds with _R are for a pad that is 2000 units wide; NewFilter scales them to the pad.
@@ -138,7 +141,7 @@ type Filter struct {
 	Axo, Ayo AbsInfo // the virtual pad's range
 	Ap       AbsInfo
 
-	jump, jump2, spike2, oneMin, vMin, coastStart, coastStop, snapDist, accV0, accV1, far, quiet float64
+	jump, jump2, spike2, oneMin, vMin, coastStart, coastStop, snapDist, accV0, accV1, far, quiet, glideMin float64
 
 	st struct { // raw state from the pad
 		x, y, p         int
@@ -232,6 +235,7 @@ func NewFilter(cal *Calibration, ax, ay, ap AbsInfo, clickpad bool, out Sink) *F
 	f.jump, f.jump2, f.spike2, f.oneMin, f.vMin = JUMP_R*u, JUMP2_R*u, SPIKE2_R*u, ONE_MIN_R*u, V_MIN_R*u
 	f.coastStart, f.coastStop, f.snapDist = COAST_START_R*u, COAST_STOP_R*u, SNAP_DIST_R*u
 	f.accV0, f.accV1, f.far, f.quiet = ACC_V0_R*u, ACC_V1_R*u, FAR_R*u, QUIET_R*u
+	f.glideMin = GLIDE_MIN_R * u
 	pad := int32(OUT_PAD_R * u)
 	f.Axo = AbsInfo{ax.Value, ax.Min - pad, ax.Max + pad, 0, 0, ax.Resolution}
 	f.Ayo = AbsInfo{ay.Value, ay.Min - pad, ay.Max + pad, 0, 0, ay.Resolution}
@@ -319,7 +323,10 @@ func (f *Filter) gate(now float64) {
 	c := &f.cal.Press
 	st, eff := &f.st, &f.eff
 	many := f.toolOn[BTN_TOOL_DOUBLETAP] != 0 || f.toolOn[BTN_TOOL_TRIPLETAP] != 0 || f.toolOn[BTN_TOOL_QUADTAP] != 0
-	twoNow := many && f.sent.n == 2 // really scrolling: use the lighter two-finger numbers
+	// The pad itself counts two fingers: use the lighter two-finger numbers. Two fingers that are not exactly
+	// side by side give LESS pressure than one finger on my pad (about 104 against 118), so with the
+	// one-finger numbers their touch would start late, break up, or never start.
+	twoNow := many
 	pDown, pUp := c.Down, c.Up
 	if twoNow {
 		pDown, pUp = c.Down2, c.Up2
@@ -508,7 +515,8 @@ func (f *Filter) Emit(now float64, frame bool) {
 		f.Totals["lift2: "+why]++
 		glide.hist = glide.hist[:0]
 	}
-	if lifted2 && math.Abs(glide.vx)+math.Abs(glide.vy) >= f.coastStart && st.bl == 0 && st.br == 0 && st.bm == 0 {
+	if lifted2 && math.Abs(glide.vx)+math.Abs(glide.vy) >= f.coastStart && st.bl == 0 && st.br == 0 && st.bm == 0 &&
+		math.Abs(two.travx)+math.Abs(two.travy) >= f.glideMin {
 		glide.on, glide.x, glide.y, glide.last = true, float64(sent.x), float64(sent.y), now
 		f.Stats["glides"]++
 		f.Totals["glides"]++
@@ -582,7 +590,9 @@ func (f *Filter) Emit(now float64, frame bool) {
 				cand.has = false
 			}
 			if prob > HMM_HI && now-hm.seen2 < 0.3 { // the pad itself must have counted 2 lately
-				if cand.has && !cand.undone {
+				// (a touch younger than YOUNG has moved nothing that must be put back: go to two at once, so
+				// that a quick two-finger tap is a two-finger tap)
+				if cand.has && !cand.undone && now-eff.t0 >= YOUNG {
 					undoHas, undox, undoy = true, cand.x, cand.y
 					cand.undone = true
 				} else {
