@@ -1,9 +1,9 @@
 [Unit]
-Description=Touchpad noise filter (ALPS ghost fingers on charger)
+Description=Touchpad noise filter
 After=systemd-udevd.service
 
 [Service]
-ExecStart=/usr/local/sbin/tpfilter.py
+ExecStart=/opt/tpfilter/tpfilter.py
 Restart=always
 RestartSec=1
 

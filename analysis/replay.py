@@ -18,18 +18,8 @@ def replay(name):
         cur.append(e_)
         if e_.type == 0 and e_.code == 0: batches.append((e_.t, cur)); cur = []
     clock = [0.0]; idx = [0]; out = []
-    import importlib, collections
-    try: real = importlib.import_module("evdev")
-    except ImportError:
-        # not on Linux: a minimal stand-in for python-evdev, enough for the filter
-        real = types.ModuleType("evdev")
-        real.AbsInfo = collections.namedtuple("AbsInfo", "value min max fuzz flat resolution")
-        real.ecodes = types.SimpleNamespace(EV_SYN=0, EV_KEY=1, EV_ABS=3, SYN_REPORT=0, ABS_X=0, ABS_Y=1, ABS_PRESSURE=24,
-            ABS_MT_SLOT=47, ABS_MT_POSITION_X=53, ABS_MT_POSITION_Y=54, BTN_LEFT=272, BTN_RIGHT=273, BTN_MIDDLE=274,
-            BTN_TOUCH=330, BTN_TOOL_FINGER=325, BTN_TOOL_DOUBLETAP=333, BTN_TOOL_TRIPLETAP=334, BTN_TOOL_QUADTAP=335,
-            INPUT_PROP_POINTER=0, INPUT_PROP_BUTTONPAD=2)
-        real.UInput = object; real.InputDevice = object; real.list_devices = lambda: []
-        sys.modules["evdev"] = real
+    import importlib
+    import evdev_lite as real
     AbsInfo = real.AbsInfo; e = real.ecodes
     class Src:
         name = "AlpsPS/2 ALPS GlidePoint"; fd = 0

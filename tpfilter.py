@@ -20,8 +20,8 @@ libinput scrolls on BTN_TOOL_DOUBLETAP + the one position.
 If this program stops, the grab ends and the real pad works again as before.
 """
 import os, sys, time, select, math
-import evdev
-from evdev import ecodes as e, UInput, AbsInfo
+import evdev_lite as evdev               # the input interface, standard library only
+from evdev_lite import ecodes as e, UInput, AbsInfo
 
 SUFFIX = " filtered"      # the virtual pad is called "<name of the real pad> filtered"
 # ---- Numbers that depend on the pad: none are fixed here. load_calibration() fills them from the calibration

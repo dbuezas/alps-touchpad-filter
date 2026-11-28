@@ -12,7 +12,7 @@ each task into /var/lib/tpfilter/captures, learns the model from all recordings 
 /var/lib/tpfilter/report.html: heatmaps and curves of what it found.
 The filter is stopped while this runs, so the pointer acts strange during the recording."""
 import argparse, os, pwd, subprocess, sys, time, select
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))       # realpath: it is started through a symlink
 # Each task records one kind of use that the learning step needs. name, seconds, what to do, details.
 TASKS = [
  ("one_normal", 45, "ONE finger, as in everyday use: move over the WHOLE pad", "Slow zigzag lines, out to all four edges and into all corners. Do not lift."),
@@ -55,7 +55,7 @@ def desktop_user(name):
     sys.exit("no desktop user found: use --user NAME")
 
 def record(steps, capdir, user, name=None, only=None):
-    import evdev
+    import evdev_lite as evdev
     sys.path.insert(0, HERE)
     os.makedirs(capdir, exist_ok=True); os.makedirs("/tmp/tpcap", exist_ok=True); os.chmod("/tmp/tpcap", 0o755)
     def show(colour, big, small=""):

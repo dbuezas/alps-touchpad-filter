@@ -1,120 +1,120 @@
-# ALPS touchpad noise filter
+# Touchpad noise filter
 
-A small userspace filter that makes the ALPS "GlidePoint" touchpad of my 2011 Sony VAIO VPCEH usable on
-Linux. It sits between the kernel and libinput: it grabs the real pad and offers a clean virtual pad.
+A small filter that makes the old ALPS touchpad of my 2011 Sony VAIO VPCEH usable on Linux: no ghost
+fingers, no pointer jumps, and smooth two-finger scrolling. It sits between the kernel and libinput.
 
-## The problem
+## Install
 
-This pad speaks ALPS protocol v3 over PS/2 (the kernel's `alps.c`). It reports one reliable position,
-a pressure value, and a finger count that the kernel derives from a coarse sensor bitmap. I measured:
+Needs Linux with systemd and `python3`. Nothing else to install.
 
-| What the pad does | Effect in libinput |
+```
+git clone https://github.com/dbuezas/alps-touchpad-filter
+cd alps-touchpad-filter
+sudo ./install.sh
+```
+
+Then:
+
+1. Log out and in again.
+2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter-calibrate`
+
+To remove it: `sudo ./uninstall.sh`. If the filter ever stops, the real touchpad works again by itself.
+
+## Is it for my touchpad?
+
+It is for pads like mine: old PS/2 pads that report **one position, a pressure and a finger count**
+(ALPS protocol v3, "semi-multitouch"). The filter takes the first touchpad it finds, and the calibration
+learns its numbers. On a modern multi-touch pad it would make things worse, because it passes on one
+position only.
+
+## What it fixes
+
+Measured on my pad:
+
+| What the pad does | What you see without the filter |
 |---|---|
 | On the charger, ghost 2nd/3rd fingers for 20-40 ms, about 3 per second (10x fewer on battery) | The pointer freezes; taps become right clicks; one finger starts to scroll |
-| A hovering finger already reports "touch" at pressure 8-20 (a real touch is 105-125) | The pointer moves before the finger is down |
-| While a finger lifts, pressure fades and the position drifts | A small pointer move at the end of every stroke |
-| With two fingers: only ~34 positions per second, noisy, with spikes, and now and then the position of the *other* finger | Scrolling trembles, jumps and lags |
+| A finger near the pad, not touching, already reports "touch" | The pointer moves before the finger is down |
+| While a finger lifts, the pressure fades and the position drifts | A small pointer move at the end of every stroke |
+| With two fingers: one position, only ~34 per second, noisy, sometimes of the *other* finger | Scrolling trembles, jumps and lags |
 | Sometimes no data for ~150 ms, then a far-away position | The pointer jumps |
 
-I found no existing fix. The known workaround is `psmouse.proto=imps` (plain mouse mode), which loses
-two-finger scrolling.
+The only other workaround I know is `psmouse.proto=imps` (plain mouse mode), which loses two-finger scrolling.
 
-## What the filter does
+## How it works
 
-- **How many fingers:** a small hidden Markov model, learned from labeled recordings of this pad, adds up
-  three weak clues per frame: the pad's own count (wrong about 10 % of the time), the pressure (it
-  saturates at 126 with two fingers), and how the second-finger slot moves (a ghost jumps far, a real
-  finger moves in small steps). It decides "two fingers" in about 40 ms.
-- **Touch from pressure:** a touch starts at 102, or at 95 held for 100 ms; it ends when the pressure stays
-  below 90 for 60 ms (a moving finger dips for 10-50 ms only), or drops below 50.
+The filter grabs the real pad and offers a clean virtual pad, called "<name of the real pad> filtered".
+
+- **How many fingers:** a small hidden Markov model adds up three weak clues per report: the pad's own
+  count (wrong about 10 % of the time), the pressure (it sits at the maximum with two fingers), and how the
+  second-finger position moves (a ghost jumps far, a real finger moves in small steps). It decides
+  "two fingers" in about 40 ms.
+- **Touch from pressure:** a touch starts just above what a near finger ever reaches, and ends when the
+  pressure stays low for 60 ms (a moving finger dips for a shorter time).
 - **Hold still** while a finger lands or lifts (pressure changing fast), and while two fingers become one.
-  On a pad whose surface is the button, also for 75 ms around a click (my pad has separate buttons).
+  On a pad whose surface is the button, also for 75 ms around a click.
 - **Lift rollback:** at a lift, the pointer is put back to where it was when the pressure began to fall.
 - **Undo, not hold:** while a second finger is only likely, the pointer keeps moving; when it is
   confirmed, the pointer is first put back where it was.
 - **Jumps** after data gaps, and jumps to "the other finger", are absorbed.
-- **Prediction:** when reports come late (ghost packets halve the pad's rate; two fingers give 34 Hz),
-  positions in between are predicted from the current speed, without stepping back.
-- **Scrolling:** spike rejection, direction lock (50° vertical / 30° horizontal), speed-dependent gain
-  (0.6 slow to 3.0 fast) and momentum after a fast swipe (a new touch stops it).
+- **Prediction:** when reports come late, positions in between are predicted from the current speed.
+- **Scrolling:** spike rejection, direction lock, speed-dependent gain and momentum after a fast swipe.
 
-Several of these methods and numbers come from Chrome OS's libgestures and from libinput; the rest are
-measured on this pad.
+Some methods and numbers come from Chrome OS's libgestures and from libinput; the rest are measured.
+Every minute with activity, the filter logs what it did: `journalctl -u tpfilter`.
 
-Every minute with activity, the filter logs what it did (`journalctl -u tpfilter`).
+## Calibration
 
-## Recordings, model and tests
+`sudo tpfilter-calibrate` shows 10 short tasks fullscreen (11 on a pad whose surface is the button).
+You need the charger plugged in, and thin cardboard of about 1 mm (a cereal box) for the "near" task.
 
-`captures/` holds labeled recordings of my pad, made on the charger with `calibrate.py`.
+- Each task waits until you press SPACE. The recording starts when you touch the pad. R repeats the task
+  before, Esc stops.
+- Some tasks are guided: the screen says what to do right now (TAP, PUT DOWN, LIFT, SWIPE UP ...) and
+  counts the seconds.
+- Tasks that should reach the whole pad show a live map of where the finger has been.
 
-- `analysis/model.py` learns the finger-count model from them and writes `analysis/model.json`; the
-  numbers are copied into `tpfilter.py`.
-- `analysis/replay.py` runs the real `tpfilter.py` on every recording, with a fake pad and a fake clock,
-  and prints what comes out. It needs no Linux and no python-evdev: `python3 analysis/replay.py`.
+At the end it learns from the recordings, writes `/etc/tpfilter/calibration.json`, restarts the filter and
+opens a report (`/var/lib/tpfilter/report.html`): heatmaps of the pressure over the pad, the pressure
+curves of a near finger, one finger and two fingers, what the model learned, and the model at work.
 
-- `analysis/variants.py` compares model variants on data they have not seen (train on one half of every
-  recording, test on the other). More clues made it worse: the pad's report speed and joint count+pressure
-  tables did not beat the three simple clues, so the simple model stays.
+`--only near,taps` does some tasks again. `--train-only` learns again from the recordings already made.
 
-On these recordings, the filter starts no two-finger gesture in 80 s of one-finger use with ghosts,
-detects all 50 two-finger swipes (median 40 ms after the touch, 90 % within 80 ms), ignores every hover,
-and keeps a 25 s one-finger stroke as 2 touches (the pad drops its pressure once). The timing rule I used
-first needed 80-250 ms and missed 3 of 9 fast swipes.
-
-## First-time calibration
-
-The numbers built into `tpfilter.py` are from my pad. To learn them on another pad of this kind, run this
-on the laptop, with the desktop open and the charger plugged in:
-
-```
-sudo python3 calibrate.py
-```
-
-It shows 10 short tasks fullscreen (11 on a pad whose surface is the button) (about 5 minutes). It finds the touchpad by what it can do, not by its
-name, and takes the pad's size from what the pad reports; nothing about it is fixed in the code. Each task waits until you press SPACE and turns green;
-the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Some tasks are guided: the screen says
-what to do right now (TAP, PUT DOWN, LIFT, SWIPE UP ...) and counts the seconds; these steps are written
-into the recording, so the learning step knows what the fingers were doing. Tasks that should
-reach the whole pad show a live map of where the finger has been (cells no finger can reach stay grey). The recordings go to
-`/var/lib/tpfilter/captures`. At the end it learns the finger-count model from them, writes
-`/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
-It then opens `/var/lib/tpfilter/report.html`: heatmaps of the pressure over the pad, the pressure curves
-of one finger, two fingers and a near finger, what the model learned, and the model at work on a recording.
-`--only near,taps` does some tasks again, `--train-only` learns again from the recordings already made.
-
-## Install
-
-Needs `python3-evdev` (Debian/Ubuntu/Mint: `apt install python3-evdev`).
-
-```
-install -m 755 tpfilter.py /usr/local/sbin/tpfilter.py
-install -D -m 644 calibration.default.json /usr/local/share/tpfilter/calibration.default.json
-install -m 644 tpfilter.service /etc/systemd/system/tpfilter.service
-install -m 644 local-overrides.quirks /etc/libinput/local-overrides.quirks
-install -m 644 40-touchpad.conf /etc/X11/xorg.conf.d/40-touchpad.conf    # Xorg only
-systemctl daemon-reload && systemctl enable --now tpfilter
-```
-
-Then log out and in again (Xorg reads the config and the quirks at login).
-
-If the filter stops, the grab ends and the real pad works again. The quirks file makes that fallback a
-plain one-finger pad, so the ghosts do no harm there either.
+Until you calibrate, the filter uses `calibration.default.json`, which is from my pad.
 
 ## Tuning
 
 Nothing that depends on the pad is fixed in the code. Every pressure number and the finger-count model
-come from the calibration file (`/etc/tpfilter/calibration.json`, else `calibration.default.json`, which is
-my pad). Distances and speeds are given for a pad 2000 units wide and scaled to the range the pad reports.
-What is left at the top of `tpfilter.py` are times and behaviour choices (hold times, scroll gain, momentum),
-each with a comment. Restart with `systemctl restart tpfilter`.
+come from the calibration file. Distances and speeds are given for a pad 2000 units wide and scaled to the
+range the pad reports. What is left at the top of `tpfilter.py` are times and behaviour choices (hold times,
+scroll gain, momentum), each with a comment. After a change: `sudo systemctl restart tpfilter`.
+
+`40-tpfilter.conf` (Xorg) turns on tap-to-click and two-finger scrolling for the virtual pad.
+
+## For developers
+
+| File | What it is |
+|---|---|
+| `tpfilter.py` | The filter. |
+| `evdev_lite.py` | The part of Linux's input interface that the filter needs, with the standard library only. |
+| `calibrate.py`, `calibrate_show.py` | The guided recording and its fullscreen window (GTK 3). |
+| `analysis/train.py`, `model.py` | Turn recordings into the calibration file. |
+| `analysis/report.py` | The calibration report. |
+| `analysis/replay.py` | Runs the real filter on every recording in `captures/`, with a fake pad and a fake clock. Works on any OS: `python3 analysis/replay.py` |
+| `analysis/variants.py` | Compares model variants on data they have not seen. |
+| `tests/e2e.py` | On Linux, as root: makes a fake pad, runs the filter on it, checks what comes out. |
+| `captures/` | Labeled recordings of my pad. |
+| `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
+
+On my recordings the filter starts no two-finger gesture in 80 s of one-finger use with ghosts, detects
+all 50 two-finger swipes (median 40 ms after the touch), and ignores every near finger. On halves of the
+recordings that the model has not seen, it is wrong 0.07 % of the time with one finger and 6 % with two
+(mostly the first moment of a touch). More clues did not help: see `analysis/variants.py`.
 
 ## Limits
 
-- Made for one kind of pad: it reports one position, a pressure and a finger count (ALPS v3
-  "semi-multitouch"). The filter takes the first touchpad it finds, and `calibrate.py` learns its numbers,
-  but on a real multi-touch pad this filter would make things worse: it passes on one position only.
-- Some thresholds are rules of thumb on top of measured values (for example "a touch ends 5 below the
-  level a near finger reaches"). They are in `analysis/train.py`.
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
 - No pinch or three-finger gestures: the pad cannot report them reliably.
-- Tested on Linux Mint 22.3 (Xorg, libinput 1.25, kernel 7.0).
+- Some thresholds are rules of thumb on top of measured values (for example "a touch ends 5 below the
+  level a near finger reaches"). They are in `analysis/train.py`.
+- Tested on one laptop: Linux Mint 22.3, Xorg, libinput 1.25, kernel 7.0.
