@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchpad calibration</title>
+<style>
+/* Everything stays inside the screen: sizes are in parts of the window, and fit() shrinks them all
+   together (--k) when a long text still does not fit. No mouse pointer: the map shows where the finger is. */
+* { box-sizing: border-box; cursor: none !important; }
+html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; }
+body { background: #1a1a26; color: #fff; font-family: system-ui, "Noto Sans", "DejaVu Sans", sans-serif; transition: background-color .12s; }
+body.green { background: #0d7326; }
+body.red { background: #bf1a1a; }
+#box { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; --k: 1; }
+#in { width: 92vw; text-align: center; }
+#in > * { margin: 0 auto; }
+#progress { font-size: calc(min(2vw, 3vh) * var(--k)); opacity: .7; letter-spacing: .08em; text-transform: uppercase; min-height: 1.3em; }
+#big { font-size: calc(min(4.4vw, 7.4vh) * var(--k)); font-weight: 700; line-height: 1.15; max-width: 24em; overflow-wrap: anywhere; padding: calc(1.5vh * var(--k)) 0; }
+#small { font-size: calc(min(2.3vw, 3.7vh) * var(--k)); line-height: 1.35; max-width: 44em; white-space: pre-wrap; overflow-wrap: anywhere; }
+#big:empty::before { content: "\00a0"; }   /* an empty headline keeps its height, so nothing jumps */
+body.map #big { font-size: calc(min(3.6vw, 6vh) * var(--k)); }
+body.map #small { font-size: calc(min(2.1vw, 3.4vh) * var(--k)); }
+#map { display: none; width: min(80vw, calc(60vh * var(--k))); height: auto; aspect-ratio: 10 / 7; overflow: visible; margin-bottom: calc(1.5vh * var(--k)); }
+body.map #map { display: block; }
+#f11 { position: fixed; right: 2vw; bottom: 1.2vh; font-size: min(1.6vw, 2.6vh); opacity: .6; display: none; }
+</style>
+</head>
+<body>
+<div id="box"><div id="in">
+  <div id="progress"></div>
+  <div id="big">Touchpad calibration</div>
+  <svg id="map" viewBox="0 0 360 252" preserveAspectRatio="xMidYMid meet"></svg>
+  <div id="small"></div>
+</div></div>
+<div id="f11">Press F11 for full screen</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const box = $("box"), inner = $("in"), map = $("map");
+const CELL = {"0": "#383840", "1": "#d9a61a", "2": "#33bf4d"};   // not visited yet, a little, enough
+const NS = "http://www.w3.org/2000/svg";
+let last = "", fails = 0, over = false, fitKey = "", mapKey = "", cells = [], dot = null, wantF11 = false;
+
+function isFull() { return !!document.fullscreenElement || window.innerHeight >= screen.height - 4; }
+
+// make all sizes smaller together until the content fits the window
+function fit() {
+  let k = 1;
+  box.style.setProperty("--k", k);
+  while (k > 0.3 && (inner.offsetHeight > window.innerHeight * 0.96 || inner.scrollWidth > window.innerWidth)) {
+    k *= 0.94;
+    box.style.setProperty("--k", k);
+  }
+}
+
+function drawMap(c) {
+  const key = c.gx + "x" + c.gy;
+  if (key !== mapKey) {                      // build the cells once
+    mapKey = key; cells = [];
+    while (map.firstChild) map.removeChild(map.firstChild);
+    const cw = 360 / c.gx, ch = 252 / c.gy;
+    for (let i = 0; i < c.gx * c.gy; i++) {
+      const r = document.createElementNS(NS, "rect");
+      r.setAttribute("x", (i % c.gx) * cw + 2); r.setAttribute("y", Math.floor(i / c.gx) * ch + 2);
+      r.setAttribute("width", cw - 4); r.setAttribute("height", ch - 4);
+      map.appendChild(r); cells.push(r);
+    }
+    const frame = document.createElementNS(NS, "rect");
+    frame.setAttribute("x", 1); frame.setAttribute("y", 1); frame.setAttribute("width", 358); frame.setAttribute("height", 250);
+    frame.setAttribute("fill", "none"); frame.setAttribute("stroke", "#fff"); frame.setAttribute("stroke-width", 2);
+    map.appendChild(frame);
+    dot = document.createElementNS(NS, "circle");   // where the finger is right now
+    dot.setAttribute("r", 9); dot.setAttribute("fill", "#fff"); dot.setAttribute("stroke", "#000"); dot.setAttribute("stroke-width", 2);
+    map.appendChild(dot);
+  }
+  for (let i = 0; i < cells.length; i++) cells[i].setAttribute("fill", CELL[c.cells[i]] || CELL["0"]);
+  if (c.fx >= 0) {
+    dot.setAttribute("cx", Math.max(0, Math.min(1, c.fx)) * 360); dot.setAttribute("cy", Math.max(0, Math.min(1, c.fy)) * 252);
+    dot.style.display = "";
+  } else dot.style.display = "none";
+}
+
+function render(s) {
+  if (s.closed) { finished(); return; }
+  document.body.className = (s.colour || "") + (s.cover ? " map" : "");
+  $("progress").textContent = s.progress || "";
+  $("big").textContent = s.big || "";
+  $("small").textContent = s.small || "";
+  if (s.cover) drawMap(s.cover);
+  wantF11 = !!s.f11; showF11();
+  // a counter that ticks must not make the text jump in size: fit again only when more than digits changed
+  const key = [s.progress, s.big, s.small, !!s.cover].join("|").replace(/\d+/g, "0");
+  if (key !== fitKey) { fitKey = key; fit(); }
+}
+
+function showF11() { $("f11").style.display = wantF11 && !isFull() && !over ? "block" : "none"; }
+
+function finished() {
+  if (over) return;
+  over = true;
+  document.body.className = "";
+  $("progress").textContent = ""; $("big").textContent = "Finished"; $("small").textContent = "You can close this window.";
+  showF11(); fit();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  window.close();                            // works when the calibration opened this window itself
+}
+
+async function poll() {
+  if (over) return;
+  try {
+    const r = await fetch("state", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    const t = await r.text();
+    fails = 0;
+    if (t !== last) { last = t; render(JSON.parse(t)); }
+  } catch (e) {
+    if (++fails > 20) finished();            // the calibration is gone
+  }
+  setTimeout(poll, 80);
+}
+
+const KEYS = {" ": "go", "Enter": "go", "r": "redo", "R": "redo", "Escape": "quit", "q": "quit", "Q": "quit"};
+let askedFull = false;
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const word = KEYS[e.key];
+  // the first key also asks for the full screen, in case the browser did not start that way
+  if (!askedFull && word !== "quit" && !over) {
+    askedFull = true;
+    if (!isFull() && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().then(() => {
+        // else the browser keeps Esc for itself, to leave the full screen
+        if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(["Escape"]).catch(() => {});
+      }).catch(() => {});
+    }
+  }
+  if (!word) return;
+  e.preventDefault();
+  if (e.repeat || over) return;
+  fetch("key", {method: "POST", body: word, cache: "no-store"}).catch(() => {});
+});
+addEventListener("resize", () => { fit(); showF11(); });
+document.addEventListener("fullscreenchange", () => { fit(); showF11(); });
+poll();
+</script>
+</body>
+</html>

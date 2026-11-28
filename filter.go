@@ -70,14 +70,33 @@ type Sink interface {
 	Syn()
 }
 
-// Calibration holds every number that depends on the pad. calibrate makes it from recordings.
+// Calibration holds every number that depends on the pad. calibrate makes it from recordings
+// (calibrate_train.go) and writes it as JSON; the filter reads Press and Hmm only.
 type Calibration struct {
-	Made  string `json:"made"`
-	Press struct {
-		Down, Soft, Up, Off, Fall, Lift1, Down2, Up2, Lift2 float64
+	Version int    `json:"version"`
+	Made    string `json:"made"`
+	Range   []int  `json:"range"` // x0, x1, y0, y1 as the pad reports it
+	Press   struct {
+		Down  float64 `json:"down"`
+		Soft  float64 `json:"soft"`
+		Up    float64 `json:"up"`
+		Off   float64 `json:"off"`
+		Fall  float64 `json:"fall"`
+		Lift1 float64 `json:"lift1"`
+		Down2 float64 `json:"down2"`
+		Up2   float64 `json:"up2"`
+		Lift2 float64 `json:"lift2"`
 	} `json:"press"`
+	Quality struct { // how well the touch limits did on the recordings; for the person, the filter ignores it
+		NearCountedAsTouch float64 `json:"near_counted_as_touch"`
+		TouchMissed        float64 `json:"touch_missed"`
+		ExtraTouches       float64 `json:"extra_touches"`
+	} `json:"quality"`
 	Hmm struct {
-		Count, Pb, Press, Slot []float64
+		Count []float64 `json:"count"`
+		Pb    []float64 `json:"pb"`
+		Press []float64 `json:"press"`
+		Slot  []float64 `json:"slot"`
 	} `json:"hmm"`
 }
 

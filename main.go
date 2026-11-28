@@ -66,6 +66,7 @@ func usage() {
   tpfilter mode [on|single|raw|off]  show or change what the running filter does
   tpfilter tray                    show the tray icon (started with the desktop)
   tpfilter replay FILE.csv [CAL.json]  run the filter on a recording and print what comes out
+  tpfilter calibrate [options]     record this pad and learn its numbers (as root; -h shows the options)
   tpfilter version
 `, version)
 	os.Exit(2)
@@ -106,6 +107,8 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(os.Args[2]), f.Totals)
 			}
 		}
+	case "calibrate":
+		err = calibrateCommand(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
