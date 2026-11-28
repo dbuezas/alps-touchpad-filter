@@ -52,6 +52,10 @@ Every minute with activity, the filter logs what it did (`journalctl -u tpfilter
 - `analysis/replay.py` runs the real `tpfilter.py` on every recording, with a fake pad and a fake clock,
   and prints what comes out. It needs no Linux and no python-evdev: `python3 analysis/replay.py`.
 
+- `analysis/variants.py` compares model variants on data they have not seen (train on one half of every
+  recording, test on the other). More clues made it worse: the pad's report speed and joint count+pressure
+  tables did not beat the three simple clues, so the simple model stays.
+
 On these recordings, the filter starts no two-finger gesture in 80 s of one-finger use with ghosts,
 detects all 50 two-finger swipes (median 40 ms after the touch, 90 % within 80 ms), ignores every hover,
 and keeps a 25 s one-finger stroke as 2 touches (the pad drops its pressure once). The timing rule I used
