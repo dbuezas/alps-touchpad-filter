@@ -17,7 +17,8 @@ SETS = {
  "basic": [
   ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Never lift the finger."),
   ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
-  ("hover", 15, "ONE finger: hold it just ABOVE the pad", "Do not touch. Move it around, very close to the surface."),
+  ("hover", 20, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
+   "Use cardboard about 1 mm thick (a cereal box), or a sheet of paper folded 3 times. It keeps the finger at a steady small distance. Move around the middle of the pad."),
   ("taps", 15, "ONE finger: tap about once per second", "Light, normal taps. In different places."),
   ("two_still", 15, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
   ("two_slow", 20, "TWO fingers: scroll SLOWLY up and down", "Do not lift the fingers."),
@@ -29,7 +30,8 @@ SETS = {
  "area": [
   ("area_normal", 45, "ONE finger, NORMAL pressure: colour in the WHOLE pad", "Slow zigzag lines. Go right up to ALL four edges and into ALL corners. Do not lift."),
   ("area_light", 35, "ONE finger, VERY LIGHT touch: colour in the WHOLE pad again", "As light as you would ever use it. All edges and corners. Do not lift."),
-  ("area_hover", 30, "ONE finger just ABOVE the pad: hover over the WHOLE pad", "Do not touch. Slow zigzag, all edges and corners, 1-2 mm above the surface."),
+  ("area_hover", 35, "NEAR but not touching, WHOLE pad: slide ONE finger on the thin cardboard",
+   "The same cardboard (about 1 mm) or folded paper on the pad. Slow zigzag over the whole pad, all edges and corners."),
   ("area_taps", 30, "ONE finger: TAP all over the pad", "Top, bottom, left, right, corners, middle. About 2 taps per second."),
   ("area_two", 35, "TWO fingers: scroll up and down in DIFFERENT places", "Left side, middle, right side, near the top, near the bottom. Do not lift."),
   ("two_side", 25, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
