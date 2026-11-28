@@ -103,6 +103,18 @@ func TestBehaviour(t *testing.T) {
 			t.Errorf("live_fast_scrolls: %d new virtual touches less than 50 ms after the last one ended", c.quick)
 		}
 	}
+	// scrolling with the fingers at 45 degrees: while they lift, the pressure flickers for one or two reports.
+	// That must not start tiny touches (the desktop takes each one for a tap: a click)
+	{
+		clock := 0.0
+		c := &shortSink{t: &clock}
+		if _, err := replayClock("captures/live_diagonal_lifts.csv", cal, c, &clock); err != nil {
+			t.Fatal(err)
+		}
+		if c.short != 0 {
+			t.Errorf("live_diagonal_lifts: %d virtual touches shorter than 150 ms", c.short)
+		}
+	}
 	if _, glides := count("two_still"); glides != 0 {
 		t.Errorf("two_still: %d glides after holding still", glides)
 	}
@@ -137,3 +149,21 @@ func (c *retouchSink) Write(typ, code uint16, value int32) {
 	}
 }
 func (c *retouchSink) Syn() {}
+
+// shortSink counts virtual touches shorter than 150 ms.
+type shortSink struct {
+	began float64
+	short int
+	t     *float64
+}
+
+func (c *shortSink) Write(typ, code uint16, value int32) {
+	if typ == EV_KEY && code == BTN_TOUCH {
+		if value == 1 {
+			c.began = *c.t
+		} else if *c.t-c.began < 0.15 {
+			c.short++
+		}
+	}
+}
+func (c *shortSink) Syn() {}

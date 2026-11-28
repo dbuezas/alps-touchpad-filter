@@ -22,6 +22,7 @@ const (
 	HMM_STAY       = 0.995      // chance per frame that the number of fingers stays the same
 	HMM_HI, HMM_LO = 0.98, 0.05 // decide "two" above HI, back to "one" below LO
 	HMM_EXIT       = 0.15       // s the model must say "one finger" before a two-finger gesture ends
+	T_SOFT2        = 0.03       // s two light fingers must stay at the two-finger pressure to start a touch
 	T_SOFT         = 0.10       // s a very light finger must stay at P_SOFT to start a touch
 	T_UP           = 0.06       // s the pressure must stay below P_UP to end a touch
 	ROLLBACK       = 0.15       // s: at a lift, the pointer is put back to where it was when the pressure began to fall
@@ -319,7 +320,7 @@ func (f *Filter) Idle() {
 var VirtualKeys = []uint16{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_TOUCH, BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP}
 
 // gate: the pad says "touch" for a hovering finger too. Decide from pressure, and spot a lifting finger.
-func (f *Filter) gate(now float64) {
+func (f *Filter) gate(now float64, frame bool) {
 	c := &f.cal.Press
 	st, eff := &f.st, &f.eff
 	many := f.toolOn[BTN_TOOL_DOUBLETAP] != 0 || f.toolOn[BTN_TOOL_TRIPLETAP] != 0 || f.toolOn[BTN_TOOL_QUADTAP] != 0
@@ -335,14 +336,23 @@ func (f *Filter) gate(now float64) {
 	if st.rawtouch == 0 {
 		eff.touch = 0
 	} else if eff.touch == 0 {
+		// A touch starts at once at the one-finger pressure. Below that it must last: a very light finger
+		// for T_SOFT, and two light fingers (the pad counts two) for T_SOFT2. Without that wait, the pressure
+		// that flickers for one or two reports while two fingers lift would start tiny touches, and the
+		// desktop takes each one for a tap (a click).
 		var start bool
-		if p >= pDown {
+		light, wait := c.Soft, T_SOFT
+		if twoNow && pDown < light {
+			light, wait = pDown, T_SOFT2
+		}
+		if p >= c.Down {
 			start = true
-		} else if p >= c.Soft {
+		} else if p >= light {
 			if eff.soft == 0 {
 				eff.soft = now
 			}
-			start = now-eff.soft >= T_SOFT
+			// only a report from the pad can end the wait: between reports the pressure is an old value
+			start = frame && now-eff.soft >= wait
 		} else {
 			eff.soft = 0
 		}
@@ -412,7 +422,7 @@ func (f *Filter) Emit(now float64, frame bool) {
 	st, sent, eff, held, glide, two, one, hm, cand := &f.st, &f.sent, &f.eff, &f.held, &f.glide, &f.two, &f.one, &f.hm, &f.cand
 	out := f.out
 	axMin, axMax, ayMin, ayMax := int(f.Axo.Min), int(f.Axo.Max), int(f.Ayo.Min), int(f.Ayo.Max)
-	f.gate(now)
+	f.gate(now, frame)
 	// --- momentum: the page glides on after a fast two-finger swipe ---
 	if glide.on {
 		dt := math.Max(0, now-glide.last)
