@@ -8,7 +8,8 @@ or jumps, taps become right clicks, and scrolling trembles.
 
 What: grab the real pad, and offer a clean virtual pad ("ALPS GlidePoint filtered") to the desktop:
   - touch is decided from pressure (hover is ignored),
-  - a finger-count change must be stable, and a second finger must stay in one place (ghosts jump around),
+  - the number of fingers comes from a small statistical model learned from recordings (pad count,
+    pressure, how the second-finger slot moves), not from the pad's own unreliable count,
   - the pointer is held still while a finger lands or lifts, while 2 fingers become 1, and around a click,
   - position jumps after data gaps and jumps to "the other finger" are absorbed,
   - late reports are filled in with predicted positions,
@@ -23,15 +24,24 @@ from evdev import ecodes as e, UInput, AbsInfo
 
 SRC_NAME = "AlpsPS/2 ALPS GlidePoint"
 OUT_NAME = "ALPS GlidePoint filtered"
-DEBOUNCE = 0.10      # s a finger-count change must last (2 -> 1)
-DEBOUNCE_UP = 0.065  # s for 1 -> 2 (the second finger must also be steady, see S1_SPREAD)
-P_DOWN, P_UP = 95, 90  # pressure (0-127): a touch starts at 95 and ends below 90. A hovering finger gives
-                     # 8-20, a resting one 105-125; while lifting, pressure fades 100 -> 75 and the point drifts.
-# Two fingers (measured 2026-11-28, fingers held still): the pad gives only ~34 positions per second, each
-# +-5 units of noise, spikes of ~50, and now and then it reports the OTHER finger (a jump of 400-500 units).
-S1_SPREAD = 320      # a REAL second finger is reported at a steady place (the pad's coarse grid, steps of ~140).
-                     # A ghost jumps all over the pad. So 1 -> 2 fingers also needs: second-finger positions
-                     # of the whole debounce time lie within this many units of each other, in at least 3 frames.
+# Finger-count detector, learned from labeled recordings of this pad (analysis/model.py, captures/).
+# Per frame, three clues are added up as log-likelihood ratios "two fingers vs one finger":
+HMM_COUNT = [-1.33, 2.61, 0.02]            # the pad's own count: 1, 2, 3+ (it is wrong ~10 % of the time)
+HMM_PB = [100, 110, 115, 120, 123, 125, 126, 999]   # pressure band limits; with two fingers the pressure saturates at 126
+HMM_PRESS = [-1.08, -1.61, -2.98, -3.22, -3.65, -2.13, -1.68, 2.26]
+HMM_SLOT = [-0.29, -0.99, 3.10, -1.45]     # second-finger slot: unchanged, first seen, small step, far jump (ghost)
+HMM_STAY = 0.995            # chance per frame that the number of fingers stays the same
+HMM_HI, HMM_LO = 0.98, 0.05   # decide "two" above HI, back to "one" below LO
+HMM_EXIT = 0.15             # s the model must say "one finger" before a two-finger gesture ends
+HMM_LP0 = math.log(0.2 / 0.8)   # a new touch starts as "probably one finger"
+# Touch from pressure (0-127). Measured on this pad: hovering gives 9-101 (above 95 for at most 90 ms);
+# a resting finger 105-125; a moving finger dips to 76-89 for 10-50 ms; at a real lift the pressure
+# falls below 90 and stays there 35-60 ms until the pad says "no touch", while the point drifts 100-190 units.
+P_DOWN = 102         # a touch starts at once at this pressure ...
+P_SOFT, T_SOFT = 95, 0.10   # ... or when it stays at 95+ for this long (a very light finger)
+P_UP, T_UP = 90, 0.06       # a touch ends when the pressure stays below 90 for this long (dips are shorter) ...
+P_OFF = 50           # ... or at once below this
+ROLLBACK = 0.15      # s: at a lift, the pointer is put back to where it was when the pressure began to fall
 JUMP2 = 300          # with two fingers, a one-frame move this big is the pad switching fingers, not a move
 SPIKE2 = 40          # a sudden step this big after a quiet frame is checked against the next frame (a spike
                      # goes back, a real move goes on). Steady fast scrolling is passed on at once: no lag.
@@ -85,21 +95,21 @@ def run(src):
     out = UInput(cap, name=OUT_NAME, vendor=src.info.vendor, product=src.info.product, version=src.info.version,
                  bustype=src.info.bustype, input_props=[e.INPUT_PROP_POINTER])
     src.grab()
-    st = dict(x=0, y=0, p=0, touch=0, rawtouch=0, s1=None, n=0, bl=0, br=0, bm=0)   # raw state from the pad
+    st = dict(x=0, y=0, p=0, touch=0, rawtouch=0, s1=None, s1_new=False, n=0, bl=0, br=0, bm=0)   # raw state from the pad
     sent = dict(x=None, y=None, p=None, touch=0, n=0, bl=0, br=0, bm=0)
     offx = offy = 0          # jump compensation, cleared when the finger lifts
-    cand_n, cand_t = 0, 0.0  # finger count waiting to become stable
-    cand_pts = []            # second-finger positions seen while waiting
+    hm = dict(lp=HMM_LP0, s1=None, seen2=0.0, low=0.0)   # detector state
     cand = dict(pos=None, undone=False)   # pointer position when the possible second finger appeared
     slot = 0
     last_frame = 0.0
     last_raw = None
-    stats = dict(ghosts=0, jumps=0, frames=0, lifts=0, glides=0); stats_t = time.monotonic()
+    stats = dict(ghosts=0, jumps=0, frames=0, lifts=0, glides=0, twos=0, rollbacks=0); stats_t = time.monotonic()
     tools = {e.BTN_TOOL_FINGER: 1, e.BTN_TOOL_DOUBLETAP: 2, e.BTN_TOOL_TRIPLETAP: 3, e.BTN_TOOL_QUADTAP: 4}
     tool_on = {}
 
-    eff = dict(touch=0, lifting=False, prev_p=0, t0=0.0, landing=False, landed=True)
+    eff = dict(touch=0, lifting=False, prev_p=0, t0=0.0, landing=False, landed=True, soft=0.0, below=0.0)
     held = dict(on=False, x=0, y=0, reanchor=False, until=0.0)   # "hold the pointer still" state
+    hist = []     # recent one-finger output positions with their pressure, for the lift rollback
     glide = dict(on=False, vx=0.0, vy=0.0, t=0.0, x=0.0, y=0.0, last=0.0)   # momentum after a two-finger swipe
     one = dict(x=0, y=0, t=0.0, v=(0.0, 0.0), pred=None)    # one-finger prediction state
     two = dict(ref=None, out=None, cur=None, axis=None, last=None, pend=None, pstep=0, lock=0, v=(0.0, 0.0), pt=0.0, pred=None, pm=None, trav=(0.0, 0.0), spd=0.0)            # two-finger smoothing state
@@ -110,8 +120,21 @@ def run(src):
         two_now = many and sent["n"] == 2           # really scrolling: use the lighter two-finger numbers
         p_down, p_up = (P_DOWN2, P_UP2) if two_now else (P_DOWN, P_UP)
         if not st["rawtouch"]: eff["touch"] = 0
-        elif not eff["touch"] and st["p"] >= p_down: eff["touch"] = 1; eff["t0"] = now; eff["landing"] = False; eff["landed"] = False
-        elif eff["touch"] and st["p"] < p_up: eff["touch"] = 0
+        elif not eff["touch"]:
+            if st["p"] >= p_down: go = True
+            elif st["p"] >= P_SOFT:
+                if not eff["soft"]: eff["soft"] = now
+                go = now - eff["soft"] >= T_SOFT
+            else: eff["soft"] = 0.0; go = False
+            if go: eff.update(touch=1, t0=now, landing=False, landed=False, soft=0.0, below=0.0)
+        else:
+            if st["p"] < P_OFF: eff["touch"] = 0
+            elif st["p"] < p_up:
+                if not eff["below"]: eff["below"] = now
+                elif now - eff["below"] >= T_UP: eff["touch"] = 0
+            else: eff["below"] = 0.0
+        if not st["rawtouch"]: eff["soft"] = 0.0
+        if not eff["touch"]: eff["below"] = 0.0
         st["touch"] = eff["touch"]
         if not eff["touch"]: eff["lifting"] = False; eff["landing"] = False
         elif not eff["landed"] and now > eff["t0"]:
@@ -121,12 +144,13 @@ def run(src):
         if not eff["touch"]: pass
         elif not eff["lifting"] and st["p"] <= eff["prev_p"] - P_FALL and st["p"] < (P_LIFT2 if two_now else P_LIFT1):
             eff["lifting"] = True; stats["lifts"] += 1
-        elif eff["lifting"] and st["p"] >= eff["prev_p"]:
+        elif eff["lifting"] and st["p"] >= eff["prev_p"] and not eff["below"]:
             eff["lifting"] = False             # pressure stopped falling: it was not a lift
+        if eff["touch"] and eff["below"]: eff["lifting"] = True   # below P_UP: hold until it ends or recovers
         eff["prev_p"] = st["p"]
 
     def emit(now, frame=False):
-        nonlocal offx, offy, cand_n, cand_t, last_raw
+        nonlocal offx, offy, last_raw
         gate(now)
         # --- momentum: the page glides on after a fast two-finger swipe ---
         if glide["on"]:
@@ -149,38 +173,44 @@ def run(src):
         if (not st["touch"] and sent["touch"] and sent["n"] == 2 and now - glide["t"] < 0.15
                 and abs(glide["vx"]) + abs(glide["vy"]) >= COAST_START and not (st["bl"] or st["br"] or st["bm"])):
             glide.update(on=True, x=float(sent["x"]), y=float(sent["y"]), last=now); stats["glides"] += 1
-            offx = offy = 0; held["on"] = False; held["until"] = 0.0; cand_n = 0
+            offx = offy = 0; held["on"] = False; held["until"] = 0.0
             return
-        raw_n = max([n for c, n in tools.items() if tool_on.get(c)] or [0])
-        raw_n = max(1, min(raw_n, 2)) if st["touch"] else 0  # 3+ fingers are ghosts on this pad: treat as 2
-        # --- finger count debounce ---
+        # --- how many fingers? a two-state hidden Markov model (see analysis/model.py) ---
         n = sent["n"]; changed = False; undo = None
         if not st["touch"]:
-            n = 0; cand_n = 0
-        elif sent["n"] == 0:
-            n = 1                                             # first contact is always one finger
-            cand_n, cand_t = raw_n, now
-        elif raw_n != sent["n"]:
-            if raw_n != cand_n:
-                cand_n, cand_t = raw_n, now; cand_pts.clear()
-                cand.update(pos=(sent["x"], sent["y"]) if sent["x"] is not None else None, undone=False)
-            elif now - cand_t >= (DEBOUNCE_UP if raw_n == 2 else DEBOUNCE):
-                pts = cand_pts
-                steady = len(pts) >= 3 and max(abs(a[0] - pts[0][0]) + abs(a[1] - pts[0][1]) for a in pts) <= S1_SPREAD
-                if raw_n == 2 and not steady:
-                    cand_t = now; cand_pts.clear(); stats["ghosts"] += 1     # a long ghost: keep waiting
-                elif raw_n == 2 and not cand["undone"] and cand["pos"]:
-                    # a real second finger. The pointer moved a little while the filter was still checking:
-                    # first put it back where it was when the second finger came (one frame), then switch.
-                    undo = cand["pos"]; cand["undone"] = True
-                else: n = raw_n; changed = True
+            n = 0; hm.update(lp=HMM_LP0, s1=None, seen2=0.0, low=0.0); cand["pos"] = None
         else:
-            if cand_n != sent["n"] and cand_n != 0: stats["ghosts"] += 1
-            cand_n = raw_n
-        if st["touch"] and frame and raw_n == 2 and st["s1"]: cand_pts.append(st["s1"])
-        # hold only while 2 fingers may become 1 (the position then jumps to the finger that is left).
-        # NOT while 1 may become 2: that is nearly always a ghost, and holding made the pointer stutter.
-        pending = bool(st["touch"]) and sent["n"] == 2 and raw_n != n
+            if sent["n"] == 0:
+                n = 1; hm.update(lp=HMM_LP0, s1=None, seen2=0.0, low=0.0); cand["pos"] = None
+            if frame:
+                rawc = max([k for c, k in tools.items() if tool_on.get(c)] or [1])
+                if rawc >= 2: hm["seen2"] = now
+                if rawc >= 2 and sent["n"] == 1: stats["ghosts"] += 1
+                band = next(i for i, lim in enumerate(HMM_PB) if st["p"] < lim)
+                if st["s1_new"] and st["s1"]:
+                    far = hm["s1"] and abs(st["s1"][0] - hm["s1"][0]) + abs(st["s1"][1] - hm["s1"][1]) > 300
+                    slot = 3 if far else 2 if hm["s1"] else 1
+                    hm["s1"] = st["s1"]
+                else: slot = 0
+                st["s1_new"] = False
+                pr = 1 / (1 + math.exp(-hm["lp"])); pr = pr * HMM_STAY + (1 - pr) * (1 - HMM_STAY)
+                lp = math.log(pr / (1 - pr)) + HMM_COUNT[min(rawc, 3) - 1] + HMM_PRESS[band] + HMM_SLOT[slot]
+                hm["lp"] = max(-12.0, min(12.0, lp))
+            prob = 1 / (1 + math.exp(-hm["lp"]))
+            if n == 1:
+                # remember where the pointer was when a second finger became likely, to put it back later
+                if prob > 0.5 and cand["pos"] is None and sent["x"] is not None: cand.update(pos=(sent["x"], sent["y"]), undone=False)
+                elif prob < 0.2: cand["pos"] = None
+                if prob > HMM_HI and now - hm["seen2"] < 0.3:      # the pad itself must have counted 2 lately
+                    if cand["pos"] and not cand["undone"]: undo = cand["pos"]; cand["undone"] = True
+                    else: n = 2; changed = True; stats["twos"] += 1
+            elif n == 2:
+                # back to one finger only when the model says so for HMM_EXIT seconds without a break
+                if prob >= HMM_LO: hm["low"] = 0.0
+                elif not hm["low"]: hm["low"] = now
+                elif now - hm["low"] >= HMM_EXIT: n = 1; changed = True; cand["pos"] = None; hm["low"] = 0.0
+        # hold only while 2 fingers are probably becoming 1 (the position then jumps to the finger that is left)
+        pending = bool(st["touch"]) and sent["n"] == 2 and n == 2 and hm["lp"] < 0
         # --- dropout jump compensation ---
         if st["touch"] and sent["touch"] and last_raw is not None:
             dx, dy = st["x"] - last_raw[0], st["y"] - last_raw[1]
@@ -291,6 +321,15 @@ def run(src):
             if st["touch"] and sent["x"] is not None and not held["on"]:
                 offx, offy = sent["x"] - st["x"], sent["y"] - st["y"]; x, y = sent["x"], sent["y"]
             two.update(ref=None, cur=None)
+        # --- lift rollback: undo the drift of the lifting finger ---
+        if st["touch"] and n == 1 and frame: hist.append((now, x, y, st["p"])); del hist[:-40]
+        if not st["touch"] and sent["touch"] and sent["n"] == 1 and len(hist) > 2:
+            k = len(hist) - 1
+            while k > 0 and now - hist[k - 1][0] <= ROLLBACK and hist[k - 1][3] >= hist[k][3] - 1: k -= 1
+            if hist[k][3] >= 100 and hist[k][3] - hist[-1][3] >= 12 and (hist[k][1], hist[k][2]) != (sent["x"], sent["y"]):
+                out.write(e.EV_ABS, e.ABS_X, hist[k][1]); out.write(e.EV_ABS, e.ABS_Y, hist[k][2]); out.syn()
+                sent["x"], sent["y"] = hist[k][1], hist[k][2]; stats["rollbacks"] += 1
+        if not st["touch"] or n != 1: del hist[:]
         # --- write the clean frame ---
         ch = False
         def w(t, c, v, key):
@@ -320,8 +359,8 @@ def run(src):
                 for ev in src.read():
                     if ev.type == e.EV_ABS:
                         if ev.code == e.ABS_MT_SLOT: slot = ev.value
-                        elif ev.code == e.ABS_MT_POSITION_X and slot == 1: st["s1"] = (ev.value, (st["s1"] or (0, 0))[1])
-                        elif ev.code == e.ABS_MT_POSITION_Y and slot == 1: st["s1"] = ((st["s1"] or (0, 0))[0], ev.value)
+                        elif ev.code == e.ABS_MT_POSITION_X and slot == 1: st["s1"] = (ev.value, (st["s1"] or (0, 0))[1]); st["s1_new"] = True
+                        elif ev.code == e.ABS_MT_POSITION_Y and slot == 1: st["s1"] = ((st["s1"] or (0, 0))[0], ev.value); st["s1_new"] = True
                         elif ev.code == e.ABS_X: st["x"] = ev.value
                         elif ev.code == e.ABS_Y: st["y"] = ev.value
                         elif ev.code == e.ABS_PRESSURE: st["p"] = ev.value
@@ -334,15 +373,16 @@ def run(src):
                     elif ev.type == e.EV_SYN and ev.code == e.SYN_REPORT:
                         stats["frames"] += 1; emit(now, True)
             if now - stats_t > 60:
-                if stats["frames"]: print("last minute: frames=%(frames)d ghosts_filtered=%(ghosts)d jumps_absorbed=%(jumps)d lifts_held=%(lifts)d glides=%(glides)d" % stats, flush=True)
-                stats = dict(ghosts=0, jumps=0, frames=0, lifts=0, glides=0); stats_t = now
+                if stats["frames"]: print("last minute: frames=%(frames)d ghosts_filtered=%(ghosts)d jumps_absorbed=%(jumps)d lifts_held=%(lifts)d glides=%(glides)d two_finger_starts=%(twos)d lift_rollbacks=%(rollbacks)d" % stats, flush=True)
+                stats = dict(ghosts=0, jumps=0, frames=0, lifts=0, glides=0, twos=0, rollbacks=0); stats_t = now
     finally:
         try: src.ungrab()
         except Exception: pass
         out.close()
 
-while True:
-    d = find()
-    if d is None: time.sleep(2); continue
-    try: run(d)
-    except OSError as ex: print("pad went away (%s); waiting for it to come back" % ex, flush=True); time.sleep(1)
+if __name__ == "__main__":
+    while True:
+        d = find()
+        if d is None: time.sleep(2); continue
+        try: run(d)
+        except OSError as ex: print("pad went away (%s); waiting for it to come back" % ex, flush=True); time.sleep(1)

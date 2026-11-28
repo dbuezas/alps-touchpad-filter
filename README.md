@@ -21,13 +21,17 @@ two-finger scrolling.
 
 ## What the filter does
 
-- **Touch from pressure:** a touch starts at 95 and ends below 90 (70 / 55 while two fingers scroll).
-- **Finger count:** a change must be stable (65 ms for 1→2, 100 ms for 2→1), and a second finger must
-  stay in one place for that time. Ghosts jump all over the pad, so they fail this test.
+- **How many fingers:** a small hidden Markov model, learned from labeled recordings of this pad, adds up
+  three weak clues per frame: the pad's own count (wrong about 10 % of the time), the pressure (it
+  saturates at 126 with two fingers), and how the second-finger slot moves (a ghost jumps far, a real
+  finger moves in small steps). It decides "two fingers" in about 40 ms.
+- **Touch from pressure:** a touch starts at 102, or at 95 held for 100 ms; it ends when the pressure stays
+  below 90 for 60 ms (a moving finger dips for 10-50 ms only), or drops below 50.
 - **Hold still** while a finger lands or lifts (pressure changing fast), while two fingers become one,
   and for 75 ms around a button press.
-- **Undo, not hold:** while a possible second finger is checked, the pointer keeps moving; if the finger
-  is real, the pointer is first put back where it was.
+- **Lift rollback:** at a lift, the pointer is put back to where it was when the pressure began to fall.
+- **Undo, not hold:** while a second finger is only likely, the pointer keeps moving; when it is
+  confirmed, the pointer is first put back where it was.
 - **Jumps** after data gaps, and jumps to "the other finger", are absorbed.
 - **Prediction:** when reports come late (ghost packets halve the pad's rate; two fingers give 34 Hz),
   positions in between are predicted from the current speed, without stepping back.
@@ -35,9 +39,24 @@ two-finger scrolling.
   (0.6 slow to 3.0 fast) and momentum after a fast swipe (a new touch stops it).
 
 Several of these methods and numbers come from Chrome OS's libgestures and from libinput; the rest are
-from recordings of this pad (`libinput record`).
+measured on this pad.
 
-Every minute with activity, the filter logs how many ghosts it removed (`journalctl -u tpfilter`).
+Every minute with activity, the filter logs what it did (`journalctl -u tpfilter`).
+
+## Recordings, model and tests
+
+`captures/` holds ten labeled recordings of the raw pad, made on the charger (one finger moving, short
+strokes, hovering, taps, two fingers still / slow / fast / sideways, one finger plus a second one, clicks).
+
+- `analysis/model.py` learns the finger-count model from them and writes `analysis/model.json`; the
+  numbers are copied into `tpfilter.py`.
+- `analysis/replay.py` runs the real `tpfilter.py` on every recording, with a fake pad and a fake clock,
+  and prints what comes out. It needs no Linux and no python-evdev: `python3 analysis/replay.py`.
+
+On these recordings, the filter starts no two-finger gesture in 80 s of one-finger use with ghosts,
+detects all 50 two-finger swipes (median 40 ms after the touch, 90 % within 80 ms), ignores every hover,
+and keeps a 25 s one-finger stroke as 2 touches (the pad drops its pressure once). The timing rule I used
+first needed 80-250 ms and missed 3 of 9 fast swipes.
 
 ## Install
 
