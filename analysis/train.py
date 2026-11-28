@@ -3,8 +3,8 @@ Every pressure number the filter uses is derived here from the recordings; none 
 import math, os, time
 import frames, model
 
-NEAR = ["hover", "area_hover"]                       # a finger close to the pad, not touching
-ONE = ["one_move", "one_strokes", "click", "area_normal"]
+NEAR = ["near"]                       # a finger close to the pad, not touching
+ONE = ["one_normal", "one_strokes", "click"]
 
 def q(v, f):
     v = sorted(v); return v[min(len(v) - 1, int(f * len(v)))]
@@ -12,8 +12,8 @@ def q(v, f):
 def calibrate(capdir):
     frames.CAP = capdir
     have = lambda n: os.path.exists(os.path.join(capdir, n + ".csv"))
-    missing = [n for n in model.ONE + model.TWO if not have(n)] + ([] if any(have(n) for n in NEAR) else ["hover"])
-    if missing: raise SystemExit("recordings missing in %s: %s (run calibrate.py without --set)" % (capdir, ", ".join(missing)))
+    missing = [n for n in model.ONE + model.TWO if not have(n)] + [n for n in NEAR if not have(n)]
+    if missing: raise SystemExit("recordings missing in %s: %s (run calibrate.py, or calibrate.py --only NAMES)" % (capdir, ", ".join(missing)))
     near = [f["p"] for n in NEAR if have(n) for f in frames.load(n) if f["touch"]]
     one_fr = [fr for n in ONE if have(n) for fr in [frames.load(n)]]
     # ---- touch thresholds, from "near" against "one finger" ----

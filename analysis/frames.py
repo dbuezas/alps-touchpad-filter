@@ -5,7 +5,7 @@ ABS_X, ABS_Y, ABS_P, MT_SLOT, MT_X, MT_Y, MT_ID = 0, 1, 24, 47, 53, 54, 57
 BTN_LEFT, BTN_RIGHT, BTN_TOUCH, T_FINGER, T_DOUBLE, T_TRIPLE, T_QUAD = 272, 273, 330, 325, 333, 334, 335
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAP = os.path.join(HERE, "..", "captures")
-STEPS = ["one_move", "one_strokes", "hover", "taps", "two_still", "two_slow", "two_fast", "two_side", "one_then_two", "click"]
+STEPS = ["one_normal", "one_light", "near", "one_strokes", "taps", "click", "two_still", "two_slow", "two_side", "two_fast", "one_then_two"]
 
 def load(name):
     """-> list of dicts: t, x, y, p, touch, n (raw finger count 0-4), s0, s1 ((x,y) or None), s1_new (slot 1

@@ -104,5 +104,6 @@ def summarize(name):
 if __name__ == "__main__":
     print("%-13s %-8s %-9s %-9s %-10s %-9s %s" % ("capture", "touches", "move/touch", "2f starts", "2f time %", "out frames", "delay touch->two (ms)"))
     for nm in STEPS:
+        if not os.path.exists(os.path.join(CAP, nm + ".csv")): continue
         r = summarize(nm)
         print("%-13s %-8d %-9d %-9d %-10.1f %-9d %s" % (nm, r["touches"], r["per_touch_median"], r["twos"], r["two_pct"], r["n_out"], r["delays"][:12]))

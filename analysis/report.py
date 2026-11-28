@@ -71,8 +71,8 @@ def hist(fr, cond):
 def write(capdir, cal, out):
     frames.CAP = capdir
     RNG[:] = cal.get("range") or frames.pad_range(capdir) or RNG
-    one = load_all(["one_move", "one_strokes", "click", "area_normal"]); light = load_all(["area_light"])
-    near = load_all(["hover", "area_hover"]); two = load_all(["two_still", "two_slow", "two_side", "area_two"])
+    one = load_all(["one_normal", "one_strokes", "click"]); light = load_all(["one_light"])
+    near = load_all(["near"]); two = load_all(["two_still", "two_slow", "two_side"])
     t1 = lambda f: f["touch"] and f["p"] >= 60
     P = ['<!doctype html><meta charset="utf-8"><title>Touchpad calibration</title><style>body{font:15px/1.45 system-ui,sans-serif;max-width:1180px;margin:24px auto;padding:0 16px;color:#222;background:#fafafa}'
          'figure{display:inline-block;vertical-align:top;margin:10px 14px 18px 0}figcaption{font-size:13px;color:#444;max-width:520px;margin-bottom:6px}h2{margin-top:34px;border-bottom:1px solid #ccc}svg{background:#fff;border:1px solid #ddd}</style>',
@@ -104,7 +104,7 @@ def write(capdir, cal, out):
     # --- 4) ghosts ---
     P.append("<h2>4. Ghost fingers</h2>")
     gd = []; tt = 0.0
-    for nm in ("one_move", "one_strokes", "area_normal"):
+    for nm in ("one_normal", "one_strokes"):
         if not have(nm): continue
         fr = frames.load(nm); tt += sum(fr[i]["t"] - fr[i - 1]["t"] for i in range(1, len(fr)) if fr[i]["touch"])
         gd += [1000 * (fr[b]["t"] - fr[a]["t"]) + 10 for a, b in frames.runs(fr, lambda f: f["touch"] and f["n"] >= 2)]

@@ -29,7 +29,7 @@ def trim(fr, cut=0.15):
         for i in range(a, b + 1):
             keep[i] = fr[i]["t"] - fr[a]["t"] > cut and fr[b]["t"] - fr[i]["t"] > cut
     return [f for f, k in zip(fr, keep) if k]
-ONE = ["one_move", "one_strokes", "click", "taps"]; TWO = ["two_still", "two_slow"]
+ONE = ["one_normal", "one_strokes", "click", "taps"]; TWO = ["two_still", "two_slow"]
 def train():
     cnt = {1: [collections.Counter() for _ in range(3)], 2: [collections.Counter() for _ in range(3)]}
     for lab, names in ((1, ONE), (2, TWO)):

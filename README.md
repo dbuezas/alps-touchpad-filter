@@ -45,8 +45,7 @@ Every minute with activity, the filter logs what it did (`journalctl -u tpfilter
 
 ## Recordings, model and tests
 
-`captures/` holds ten labeled recordings of the raw pad, made on the charger (one finger moving, short
-strokes, hovering, taps, two fingers still / slow / fast / sideways, one finger plus a second one, clicks).
+`captures/` holds labeled recordings of my pad, made on the charger with `calibrate.py`.
 
 - `analysis/model.py` learns the finger-count model from them and writes `analysis/model.json`; the
   numbers are copied into `tpfilter.py`.
@@ -67,7 +66,7 @@ on the laptop, with the desktop open and the charger plugged in:
 sudo python3 calibrate.py
 ```
 
-It shows 17 short tasks fullscreen (about 8 minutes). It finds the touchpad by what it can do, not by its
+It shows 11 short tasks fullscreen (about 5 minutes). It finds the touchpad by what it can do, not by its
 name, and takes the pad's size from what the pad reports; nothing about it is fixed in the code. Each task waits until you press SPACE and turns green;
 the recording starts when you touch the pad, and it says STOP at the end; R repeats the task before, Esc stops. Tasks that should
 reach the whole pad show a live map of where the finger has been (cells no finger can reach stay grey). The recordings go to
@@ -75,7 +74,7 @@ reach the whole pad show a live map of where the finger has been (cells no finge
 `/etc/tpfilter/calibration.json` and restarts the filter, which reads that file at start.
 It then opens `/var/lib/tpfilter/report.html`: heatmaps of the pressure over the pad, the pressure curves
 of one finger, two fingers and a near finger, what the model learned, and the model at work on a recording.
-`--set area` runs only the whole-pad tasks, `--train-only` learns again from the recordings already made.
+`--only near,taps` does some tasks again, `--train-only` learns again from the recordings already made.
 
 ## Install
 

@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """First-time calibration of the touchpad filter. Run on the laptop, as root, with the desktop open:
 
-    sudo python3 calibrate.py              # all tasks, about 8 minutes
-    sudo python3 calibrate.py --set area   # only the whole-pad tasks
+    sudo python3 calibrate.py                    # all 11 tasks, about 5 minutes
+    sudo python3 calibrate.py --only near,taps   # do some tasks again
     sudo python3 calibrate.py --train-only # learn again from the recordings already made
 
 It shows each task fullscreen and waits: press SPACE when you have read it, the screen turns GREEN, and the
@@ -13,36 +13,26 @@ each task into /var/lib/tpfilter/captures, learns the model from all recordings 
 The filter is stopped while this runs, so the pointer acts strange during the recording."""
 import argparse, os, pwd, subprocess, sys, time, select
 HERE = os.path.dirname(os.path.abspath(__file__))
-SETS = {
- "basic": [
-  ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Press as you do in everyday use. Never lift the finger."),
-  ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
-  ("hover", 20, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
-   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Move around the middle."),
-  ("taps", 15, "ONE finger: tap about once per second", "Light, normal taps. In different places."),
-  ("two_still", 15, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
-  ("two_slow", 20, "TWO fingers: scroll SLOWLY up and down", "Do not lift the fingers."),
-  ("two_fast", 20, "TWO fingers: FAST swipes up and down", "Lift both fingers after each swipe."),
-  ("two_side", 15, "TWO fingers: scroll LEFT and RIGHT", "Do not lift the fingers."),
-  ("one_then_two", 20, "ONE finger moving. Add a SECOND finger for 2 seconds, lift it. Repeat.", "The first finger never lifts and keeps moving."),
-  ("click", 15, "ONE finger resting on the pad. Press the LEFT touchpad button once per second", "The resting finger tries to stay still."),
- ],
- "area": [
-  ("area_normal", 45, "ONE finger, NORMAL pressure: colour in the WHOLE pad", "Slow zigzag lines. Go right up to ALL four edges and into ALL corners. Do not lift."),
-  ("area_light", 35, "ONE finger, VERY LIGHT touch: colour in the WHOLE pad again", "As light as you would ever use it. All edges and corners. Do not lift."),
-  ("area_hover", 35, "NEAR but not touching, WHOLE pad: slide ONE finger on the thin cardboard",
-   "The same 1 mm cardboard (or paper folded 3 times) on the pad, NORMAL finger pressure. Slow zigzag over the whole pad, all edges and corners."),
-  ("area_taps", 30, "ONE finger: TAP all over the pad", "Top, bottom, left, right, corners, middle. About 2 taps per second."),
-  ("area_two", 35, "TWO fingers: scroll up and down in DIFFERENT places", "Left side, middle, right side, near the top, near the bottom. Do not lift."),
-  ("two_side", 25, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
-  ("two_side_fast", 20, "TWO fingers: FAST swipes LEFT and RIGHT", "Lift both fingers after each swipe."),
- ],
-}
+# Each task records one kind of use that the learning step needs. name, seconds, what to do, details.
+TASKS = [
+ ("one_normal", 45, "ONE finger, as in everyday use: move over the WHOLE pad", "Slow zigzag lines, out to all four edges and into all corners. Do not lift."),
+ ("one_light", 35, "ONE finger, VERY LIGHT touch: move over the WHOLE pad", "As light as you would ever use it. All edges and corners. Do not lift."),
+ ("near", 35, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
+  "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."),
+ ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."),
+ ("taps", 25, "ONE finger: TAP all over the pad", "Light, normal taps. Top, bottom, left, right, corners, middle. About 2 taps per second."),
+ ("click", 15, "ONE finger resting on the pad. Press the LEFT touchpad button once per second", "The resting finger tries to stay still."),
+ ("two_still", 12, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
+ ("two_slow", 30, "TWO fingers: scroll SLOWLY up and down, in different places", "Left side, middle, right side. Keep BOTH fingers on the pad the whole time."),
+ ("two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
+ ("two_fast", 25, "TWO fingers: FAST swipes, up, down, left and right", "Lift both fingers after each swipe."),
+ ("one_then_two", 20, "ONE finger moving. Add a SECOND finger for 2 seconds, lift it. Repeat.", "The first finger never lifts and keeps moving."),
+]
 
 # Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
 # full range the pad reports (grey = not visited yet, yellow = a little, green = enough). It is a guide
 # only. Cells that no finger can reach stay grey.
-COVER = {"one_move", "area_normal", "area_light", "area_hover", "area_taps", "area_two"}
+COVER = {"one_normal", "one_light", "near", "taps", "two_slow"}
 GX, GY, ENOUGH = 10, 7, 6
 
 def desktop_user(name):
@@ -136,7 +126,7 @@ def record(steps, capdir, user, name=None):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--set", choices=["all", "basic", "area"], default="all")
+    ap.add_argument("--only", help="only these tasks, by name and separated by commas (for example: near,two_side)")
     ap.add_argument("--dir", default="/var/lib/tpfilter/captures")
     ap.add_argument("--out", default="/etc/tpfilter/calibration.json")
     ap.add_argument("--user", help="the desktop user (default: the one who ran sudo)")
@@ -148,10 +138,8 @@ if __name__ == "__main__":
     try:
       try:
           if not a.train_only:
-              steps = SETS["basic"] + SETS["area"] if a.set == "all" else SETS[a.set]
-              seen = {}                                   # a later task with the same name replaces the earlier one
-              for s in steps: seen[s[0]] = s
-              record(list(seen.values()), a.dir, desktop_user(a.user), a.device)
+              steps = [t for t in TASKS if not a.only or t[0] in a.only.split(",")]
+              record(steps, a.dir, desktop_user(a.user), a.device)
           sys.path.insert(0, os.path.join(HERE, "analysis"))
           import train
           cal = train.calibrate(a.dir)
