@@ -16,10 +16,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAD = "AlpsPS/2 ALPS GlidePoint"
 SETS = {
  "basic": [
-  ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Never lift the finger."),
+  ("one_move", 25, "ONE finger: move it around ALL the time, all over the pad", "Press as you do in everyday use. Never lift the finger."),
   ("one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again."),
   ("hover", 20, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
-   "Use cardboard about 1 mm thick (a cereal box), or a sheet of paper folded 3 times. It keeps the finger at a steady small distance. Move around the middle of the pad."),
+   "Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Move around the middle."),
   ("taps", 15, "ONE finger: tap about once per second", "Light, normal taps. In different places."),
   ("two_still", 15, "TWO fingers: put them down and hold COMPLETELY still", "Do not move at all."),
   ("two_slow", 20, "TWO fingers: scroll SLOWLY up and down", "Do not lift the fingers."),
@@ -32,7 +32,7 @@ SETS = {
   ("area_normal", 45, "ONE finger, NORMAL pressure: colour in the WHOLE pad", "Slow zigzag lines. Go right up to ALL four edges and into ALL corners. Do not lift."),
   ("area_light", 35, "ONE finger, VERY LIGHT touch: colour in the WHOLE pad again", "As light as you would ever use it. All edges and corners. Do not lift."),
   ("area_hover", 35, "NEAR but not touching, WHOLE pad: slide ONE finger on the thin cardboard",
-   "The same cardboard (about 1 mm) or folded paper on the pad. Slow zigzag over the whole pad, all edges and corners."),
+   "The same 1 mm cardboard (or paper folded 3 times) on the pad, NORMAL finger pressure. Slow zigzag over the whole pad, all edges and corners."),
   ("area_taps", 30, "ONE finger: TAP all over the pad", "Top, bottom, left, right, corners, middle. About 2 taps per second."),
   ("area_two", 35, "TWO fingers: scroll up and down in DIFFERENT places", "Left side, middle, right side, near the top, near the bottom. Do not lift."),
   ("two_side", 25, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."),
@@ -76,6 +76,12 @@ def record(steps, capdir, user):
         dev = next((d for d in map(evdev.InputDevice, evdev.list_devices()) if d.name == PAD), None)
         if dev is None: sys.exit("touchpad '%s' not found" % PAD)
         ac = open("/sys/class/power_supply/AC/online").read().strip() if os.path.exists("/sys/class/power_supply/AC/online") else "?"
+        show("", "Touchpad calibration: %d short tasks" % len(steps),
+             "You need:\n- the charger plugged in (that is when the pad is at its worst)\n"
+             "- a piece of thin cardboard, about 1 mm, like a cereal box. Or one sheet of paper folded 3 times.\n\n"
+             "Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n"
+             "Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop.")
+        if wait_key() == "quit": raise KeyboardInterrupt
         i = 0
         while i < len(steps):
             name, secs, big, small = steps[i]
