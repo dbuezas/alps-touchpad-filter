@@ -70,14 +70,21 @@ func runDaemon(name string) error {
 		}
 		ctl = openControl()
 	}
-	writeState(mode, "calibration", from, "own_calibration", from == OwnCalibration)
+	// Only the real filter (no pad name given) reports its state: a test instance on a fake pad (selftest,
+	// libinput-check) must not overwrite it, or the tray icon shows the test's mode instead of the real one.
+	report := name == ""
+	if report {
+		writeState(mode, "calibration", from, "own_calibration", from == OwnCalibration)
+	}
 	for {
 		d := FindPad(name)
 		if d == nil {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		writeState(mode, "pad", d.Name)
+		if report {
+			writeState(mode, "pad", d.Name)
+		}
 		err := runPad(d, cal, &mode, ctl)
 		d.Close()
 		log.Printf("pad went away (%v); waiting for it to come back", err)
