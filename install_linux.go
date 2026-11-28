@@ -66,8 +66,6 @@ func copySelf(to string) error {
 	return os.Rename(tmp, to)
 }
 
-func systemctl(args ...string) error { return exec.Command("systemctl", args...).Run() }
-
 func installCommand(args []string) error {
 	if err := needRoot("install"); err != nil {
 		return err

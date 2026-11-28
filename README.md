@@ -5,28 +5,29 @@ fingers, no pointer jumps, and smooth two-finger scrolling. It sits between the 
 
 ## Install
 
-Needs Linux with systemd. The filter is one program with no dependencies (the installer downloads it, or
-builds it if Go is installed). The calibration and the tray icon still need `python3` with GTK 3, which
-desktop systems have.
+Needs Linux with systemd. It is one program with no dependencies (no Python, no GTK).
 
 ```
-git clone https://github.com/dbuezas/alps-touchpad-filter
-cd alps-touchpad-filter
-sudo ./install.sh
+curl -fsSLO https://github.com/dbuezas/alps-touchpad-filter/releases/latest/download/tpfilter-linux-amd64
+chmod +x tpfilter-linux-amd64
+sudo ./tpfilter-linux-amd64 install
 ```
+
+(On ARM, take `tpfilter-linux-arm64`. From a clone of this repository, `sudo ./install.sh` does the same,
+and builds the program if Go is installed.)
 
 Then:
 
 1. Log out and in again.
-2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter-calibrate`
+2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter calibrate`
 
 After the login there is a touchpad icon in the tray. Its menu switches the filter between **on**,
 **one finger only** (no two-finger scrolling, so nothing can scroll by mistake), **no filter with two-finger
 scrolling** (the pad's own data, to compare) and **off** (the touchpad as it is when the filter is not
-installed), starts the calibration, and opens the calibration report. The choice survives a
-restart. Without a tray: `/opt/tpfilter/tpfilter mode off` (or `on`, `single`, `raw`).
+installed), starts the calibration, and opens the calibration report. The choice survives a restart.
+Without a tray: `tpfilter mode off` (or `on`, `single`, `raw`).
 
-To remove it: `sudo ./uninstall.sh`. If the filter ever stops, the real touchpad works again by itself.
+To remove it: `sudo tpfilter uninstall`. If the filter ever stops, the real touchpad works again by itself.
 
 ## Is it for my touchpad?
 
@@ -66,68 +67,78 @@ The filter grabs the real pad and offers a clean virtual pad, called "<name of t
   confirmed, the pointer is first put back where it was.
 - **Jumps** after data gaps, and jumps to "the other finger", are absorbed.
 - **Prediction:** when reports come late, positions in between are predicted from the current speed.
-- **Scrolling:** spike rejection, direction lock, speed-dependent gain and momentum after a fast swipe.
+- **Scrolling:** spike rejection, direction lock, speed-dependent gain, a soft follower with a little
+  weight (about 45 ms behind the fingers), and momentum after a fast swipe.
 
 Some methods and numbers come from Chrome OS's libgestures and from libinput; the rest are measured.
 Every minute with activity, the filter logs what it did: `journalctl -u tpfilter`.
 
 ## Calibration
 
-`sudo tpfilter-calibrate` shows 10 short tasks fullscreen (11 on a pad whose surface is the button).
-You need the charger plugged in, and thin cardboard of about 1 mm (a cereal box) for the "near" task.
+`sudo tpfilter calibrate` shows 10 short tasks (11 on a pad whose surface is the button) on a full-screen
+page in your browser. You need the charger plugged in, and thin cardboard of about 1 mm (a cereal box)
+for the "near" task.
 
-- Each task waits until you press SPACE. The recording starts when you touch the pad. R repeats the task
-  before, Esc stops.
+- Each task waits until you press SPACE. The recording starts when you touch the pad. SPACE ends a task,
+  R repeats the task before, Esc stops and keeps the old calibration.
 - Some tasks are guided: the screen says what to do right now (TAP, PUT DOWN, LIFT, SWIPE UP ...) and
   counts the seconds.
 - Tasks that should reach the whole pad show a live map of where the finger has been.
 
-At the end it learns from the recordings, writes `/etc/tpfilter/calibration.json`, restarts the filter and
-opens a report (`/var/lib/tpfilter/report.html`): heatmaps of the pressure over the pad, the pressure
-curves of a near finger, one finger and two fingers, what the model learned, and the model at work.
+At the end it learns from the recordings, writes `/etc/tpfilter/calibration.json`, restarts the filter,
+checks that it runs, and opens a report (`/var/lib/tpfilter/report.html`): heatmaps of the pressure over
+the pad, the pressure curves of a near finger, one finger and two fingers, what the model learned, and
+the model at work.
 
 `--only near,taps` does some tasks again. `--train-only` learns again from the recordings already made.
+`--demo` shows the page with a fake pad, on any OS.
 
-Until you calibrate, the filter uses `calibration.default.json`, which is from my pad.
+Until you calibrate, the filter uses the calibration of my pad, which is built into the program.
 
 ## Tuning
 
 Nothing that depends on the pad is fixed in the code. Every pressure number and the finger-count model
 come from the calibration file. Distances and speeds are given for a pad 2000 units wide and scaled to the
 range the pad reports. What is left at the top of `filter.go` are times and behaviour choices (hold times,
-scroll gain, momentum), each with a comment. After a change: `sudo systemctl restart tpfilter`.
+scroll gain, momentum), each with a comment.
 
 `40-tpfilter.conf` (Xorg) turns on tap-to-click and two-finger scrolling for the virtual pad.
 
 ## For developers
 
+Go, standard library only, except the tray icon (`fyne.io/systray`, pure Go, talks D-Bus). `go build`
+gives one static program. GitHub builds it on every push; a tag `v*` makes a release with the binaries.
+
 | File | What it is |
 |---|---|
 | `filter.go` | The filter itself. No system calls, so it runs the same on the pad and on recordings. |
-| `daemon_linux.go`, `evdev_linux.go` | The running program: reads the real pad, makes the virtual pad, takes mode commands. Standard library only. |
+| `daemon_linux.go`, `evdev_linux.go` | The running program: reads the real pad, makes the virtual pad, takes mode commands. |
+| `tray_linux.go` | The tray icon (StatusNotifierItem over D-Bus, no GTK). |
+| `calibrate*.go`, `calibrate_page.html` | The guided recording (a local web page), the learning step and the report. |
+| `install_linux.go` | `tpfilter install` / `uninstall`: the service, the Xorg settings and the tray autostart are inside the program. |
 | `replay.go`, `filter_test.go` | Run the filter on every recording in `captures/` with a fake clock, on any OS: `go test`, or `go run . replay captures/two_slow.csv`. The test compares with the known output (`testdata/golden.sha256`). |
-| `.github/workflows/build.yml` | Tests and builds the program on GitHub; a tag `v*` makes a release with the binaries. |
-| `tpfilter.py`, `analysis/replay.py` | The first version of the filter, in Python, and its replay. The Go filter gives exactly the same output on all recordings. They go away when the rest is in Go. |
-| `evdev_lite.py` | Linux's input interface for the Python tools, with the standard library only. |
-| `tptray.py`, `tpfilter-tray.desktop` | The tray icon (GTK 3), started with the desktop. It sends the mode to the filter's socket `/run/tpfilter/ctl` and reads `/run/tpfilter/state`. |
-| `calibrate.py`, `calibrate_show.py` | The guided recording and its fullscreen window (GTK 3). |
-| `analysis/train.py`, `model.py` | Turn recordings into the calibration file. |
-| `analysis/report.py` | The calibration report. |
-| `analysis/replay.py` | Runs the real filter on every recording in `captures/`, with a fake pad and a fake clock. Works on any OS: `python3 analysis/replay.py` |
-| `analysis/variants.py` | Compares model variants on data they have not seen. |
-| `tests/e2e.py` | On Linux, as root: makes a fake pad, runs the filter on it, checks what comes out. Set `TPFILTER_BIN=/opt/tpfilter/tpfilter` to test the Go program. |
+| `calibrate_test.go` | The learning step must give the known calibration (`testdata/calibration.golden.json`) from `captures/`. |
+| `selftest_linux.go` | `sudo tpfilter selftest`: makes a fake pad, runs the filter on it, checks what comes out. |
 | `captures/` | Labeled recordings of my pad. |
 | `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
 
-On my recordings the filter starts no two-finger gesture in 80 s of one-finger use with ghosts, detects
-all 50 two-finger swipes (median 40 ms after the touch), and ignores every near finger. On halves of the
-recordings that the model has not seen, it is wrong 0.07 % of the time with one finger and 6 % with two
-(mostly the first moment of a touch). More clues did not help: see `analysis/variants.py`.
+The first version was in Python. The Go filter gives exactly the same output on all recordings (82 325
+events), and the Go learning step gives the same numbers.
+
+On my recordings the filter starts no two-finger gesture in one-finger use when there are no ghosts,
+detects all two-finger swipes with the fingers side by side (median 40 ms after the touch), and ignores a
+finger in the air.
 
 ## Limits
 
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
+- **The two fingers must be side by side.** With the fingers diagonal, or one above the other, the pad
+  reports a lower pressure than for one finger and its finger count flickers; the filter then sees two
+  fingers only 39 % and 19 % of the time (`captures/two_diagonal.csv`, `two_stacked.csv`). Open work.
+- In a session with many ghost fingers (about 3 per second) the filter still starts a few false two-finger
+  gestures: 6 in about 80 s of my oldest recordings. The limit is in `filter_test.go`.
+- A finger on 1 mm cardboard reads almost like a very light touch on my pad, so "near" and "light" cannot
+  be told apart fully.
 - No pinch or three-finger gestures: the pad cannot report them reliably.
-- Some thresholds are rules of thumb on top of measured values (for example "a touch ends 5 below the
-  level a near finger reaches"). They are in `analysis/train.py`.
+- Some thresholds are rules of thumb on top of measured values. They are in `calibrate_train.go`.
 - Tested on one laptop: Linux Mint 22.3, Xorg, libinput 1.25, kernel 7.0.

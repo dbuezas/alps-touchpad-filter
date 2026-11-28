@@ -13,7 +13,7 @@ import (
 )
 
 // The learning step must find the same numbers as the Python trainer it was ported from. The golden file
-// was made with:  python3 analysis/train.py captures testdata/calibration.golden.json
+// was made with that trainer (analysis/train.py, in the git history) before it was removed.
 // Whole numbers must be equal; the others may differ by 1e-9 (the logarithm's last digit).
 func TestTrainMatchesPython(t *testing.T) {
 	cal, err := trainCalibration("captures")

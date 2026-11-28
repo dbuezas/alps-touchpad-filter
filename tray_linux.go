@@ -17,8 +17,6 @@ import (
 	"fyne.io/systray"
 )
 
-const ReportPath = "/var/lib/tpfilter/report.html"
-
 var modeLabels = map[string]string{
 	"on":     "Filter on, with two-finger scrolling",
 	"single": "Filter on, one finger only (nothing can scroll by mistake)",

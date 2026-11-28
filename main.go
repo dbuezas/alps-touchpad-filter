@@ -67,6 +67,7 @@ func usage() {
   tpfilter tray                    show the tray icon (started with the desktop)
   tpfilter replay FILE.csv [CAL.json]  run the filter on a recording and print what comes out
   tpfilter calibrate [options]     record this pad and learn its numbers (as root; -h shows the options)
+  sudo tpfilter selftest           check the whole program on a fake pad (the real pad is not touched)
   tpfilter version
 `, version)
 	os.Exit(2)
@@ -90,6 +91,8 @@ func main() {
 		err = installCommand(os.Args[2:])
 	case "uninstall":
 		err = uninstallCommand(os.Args[2:])
+	case "selftest":
+		err = selftestCommand(os.Args[2:])
 	case "tray":
 		err = trayCommand(os.Args[2:])
 	case "replay":
