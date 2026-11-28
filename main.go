@@ -60,8 +60,11 @@ func loadCalibration(path string) (*Calibration, string, error) {
 func usage() {
 	fmt.Fprintf(os.Stderr, `tpfilter %s - touchpad noise filter
 
+  sudo tpfilter install            install this program, its service and the tray icon
+  sudo tpfilter uninstall          remove them again
   tpfilter run [pad name]          run the filter (the service does this)
   tpfilter mode [on|single|raw|off]  show or change what the running filter does
+  tpfilter tray                    show the tray icon (started with the desktop)
   tpfilter replay FILE.csv [CAL.json]  run the filter on a recording and print what comes out
   tpfilter version
 `, version)
@@ -82,6 +85,12 @@ func main() {
 		err = runDaemon(name)
 	case "mode":
 		err = modeCommand(os.Args[2:])
+	case "install":
+		err = installCommand(os.Args[2:])
+	case "uninstall":
+		err = uninstallCommand(os.Args[2:])
+	case "tray":
+		err = trayCommand(os.Args[2:])
 	case "replay":
 		if len(os.Args) < 3 {
 			usage()
