@@ -45,6 +45,12 @@ type calTask struct {
 	big, small string // what to do, details
 }
 
+// Tasks without a clock: they end by themselves after this many touches.
+var calCount = map[string]int{"two_taps_side": 6, "two_taps_diag": 6, "two_taps_diag2": 6}
+
+const tapHelp = "Quick, light taps with both fingers at once, each one in a different place.\nTake your time: the screen counts your taps."
+const countLimit = 120 // s: a task that counts touches gives up after this time
+
 var calTasks = []calTask{
 	{"one_normal", 45, "ONE finger, as in everyday use: move over the WHOLE pad", "Slow zigzag lines, out to all four edges and into all corners. Do not lift."},
 	{"one_light", 35, "ONE finger, VERY LIGHT touch: move over the WHOLE pad", "Barely touch it, with the fingertip only: as light as you would ever use the pad. All edges and corners. Do not lift."},
@@ -58,10 +64,15 @@ var calTasks = []calTask{
 	{"two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."},
 	{"two_fast", 24, "TWO fingers: one FAST swipe each time the screen says so", "Lift both fingers after each swipe."},
 	{"one_then_two", 24, "ONE finger keeps moving all the time. A SECOND finger comes and goes when the screen says so.", "The first finger never lifts and never stops."},
-	// the fingers of a real hand are seldom exactly side by side; on a pad like mine that changes everything
-	// (lower pressure than one finger, a finger count that flickers), so it is recorded on its own
-	{"two_taps", 29, "TWO fingers: tap each time the screen says TAP, the way the screen says", "Light, quick, normal taps with both fingers at once. Each one in a different place."},
-	{"two_angles", 31, "TWO fingers, NOT side by side: scroll up and down slowly, the way the screen says", "Keep both fingers on the pad until the screen says LIFT."},
+	// The fingers of a real hand are seldom exactly side by side. On a pad like mine that changes everything
+	// (lower pressure than one finger, a finger count that flickers), so each way of holding them is its own
+	// task. The tap tasks have no clock: they wait, count the taps and end by themselves.
+	{"two_taps_side", countLimit, "TWO fingers SIDE BY SIDE: tap 6 times", tapHelp},
+	{"two_taps_diag", countLimit, "TWO fingers DIAGONAL, the way your hand rests: tap 6 times", tapHelp},
+	{"two_taps_diag2", countLimit, "TWO fingers DIAGONAL, the OTHER way: tap 6 times", tapHelp},
+	{"two_diag", 12, "TWO fingers DIAGONAL, the way your hand rests: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
+	{"two_diag2", 12, "TWO fingers DIAGONAL, the OTHER way: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
+	{"two_stack", 12, "TWO fingers ONE ABOVE THE OTHER: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
 	// only for a pad whose surface is the button: pressing it shakes the finger
 	{"click", 15, "ONE finger resting on the pad: press the pad down to click, once per second", "The finger tries to stay in one place."},
 }
@@ -81,24 +92,6 @@ var calGuide = map[string][]guideStep{
 	"two_fast": {{"SWIPE UP", 0.9}, {"lift", 0.6}, {"SWIPE DOWN", 0.9}, {"lift", 0.6},
 		{"SWIPE LEFT", 0.9}, {"lift", 0.6}, {"SWIPE RIGHT", 0.9}, {"lift", 0.6}},
 	"one_then_two": {{"ONE finger. Keep moving", 3}, {"ADD the second finger. Keep moving", 3}},
-	// one way of holding the fingers at a time: first time to read it and get ready, then five taps. The way
-	// stays on the screen; only the word TAP comes and goes.
-	"two_taps": tapBlocks("Two fingers SIDE BY SIDE", "Two fingers DIAGONAL, as your hand rests", "Two fingers DIAGONAL, the other way"),
-	"two_angles": {{"Fingers DIAGONAL, as your hand rests. Scroll up and down", 7}, {"LIFT. Next: DIAGONAL, the other way", 3},
-		{"Fingers DIAGONAL, the other way. Scroll up and down", 7}, {"LIFT. Next: ONE ABOVE THE OTHER", 3},
-		{"Fingers ONE ABOVE THE OTHER. Scroll up and down", 7}, {"LIFT. Next: DIAGONAL, as your hand rests", 3}},
-}
-
-// tapBlocks makes the guide for a tap task with several ways to hold the fingers.
-func tapBlocks(ways ...string) []guideStep {
-	var g []guideStep
-	for _, w := range ways {
-		g = append(g, guideStep{w + ". Get ready ...", 3})
-		for i := 0; i < 5; i++ {
-			g = append(g, guideStep{w + ":  TAP", 0.4}, guideStep{w, 0.9})
-		}
-	}
-	return g
 }
 
 // Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
@@ -239,6 +232,10 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 	}
 	// 2) the clock starts when the finger reaches the pad (for the "near" task: comes near it)
 	small := st.small + fmt.Sprintf("\n\nThe %d seconds start when you touch the pad.", st.secs)
+	count := calCount[st.name]
+	if count > 0 {
+		small = st.small
+	}
 	if cover {
 		small = st.small + "\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad. Press SPACE when you are done."
 	}
@@ -271,6 +268,8 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 	w := bufio.NewWriter(fh)
 	fmt.Fprintf(w, "# step=%s ac=%s secs=%d range=%d,%d,%d,%d\n", st.name, r.ac, st.secs, rng[0], rng[1], rng[2], rng[3])
 	n := 0
+	touches, peak, lastUp := 0, 0, 0.0
+	var doneAt time.Time // when the last wanted touch ended
 	write := func(evs []recEvent) {
 		for _, e := range evs {
 			fmt.Fprintf(w, "%.6f,%d,%d,%d\n", e.t, e.ev.Type, e.ev.Code, e.ev.Value)
@@ -283,7 +282,21 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 				py = v
 			case e.ev.Type == EV_ABS && e.ev.Code == ABS_PRESSURE:
 				pz = v
+				if v > peak {
+					peak = v
+				}
 			case e.ev.Type == EV_KEY && e.ev.Code == BTN_TOUCH:
+				// one touch = the pad said "touch", the pressure was real at some time, and it ended
+				if touching && v == 0 && peak >= 60 && e.t-lastUp > 0.15 {
+					touches++
+					lastUp = e.t
+					if touches == count {
+						doneAt = time.Now()
+					}
+				}
+				if v != 0 {
+					peak = 0
+				}
 				touching = v != 0
 			case e.ev.Type == EV_SYN && e.ev.Code == 0 && touching && pz > 0:
 				cy := clampI((py-rng[2])*mapGY/maxI(1, rng[3]-rng[2]+1), 0, mapGY-1)
@@ -307,6 +320,9 @@ recording:
 		left := float64(st.secs) - el
 		if left <= 0 {
 			break
+		}
+		if !doneAt.IsZero() && time.Since(doneAt) > 500*time.Millisecond {
+			break // all touches are in (and half a second more, for what the pad sends after a lift)
 		}
 		keys := fmt.Sprintf("\n%d seconds left.   SPACE = I am done.   R = start this task again.", int(left+1))
 		if guide != nil {
@@ -332,6 +348,9 @@ recording:
 				text += fmt.Sprintf("   %d", int(guide[k].secs-e+1))
 			}
 			r.ui.show(uiState{Colour: colour, Progress: progress, Big: text, Small: st.big + "\n" + st.small + keys, Cover: cov()})
+		} else if count > 0 {
+			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%d of %d", touches, count),
+				Small: st.big + "\n" + st.small + "\n\nR = start this task again.", Cover: cov()})
 		} else {
 			r.ui.show(uiState{Colour: "green", Progress: progress, Big: "RECORDING:  " + st.big, Small: st.small + keys, Cover: cov()})
 		}
