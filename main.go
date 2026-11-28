@@ -65,9 +65,11 @@ func usage() {
   tpfilter run [pad name]          run the filter (the service does this)
   tpfilter mode [on|single|raw|off]  show or change what the running filter does
   tpfilter tray                    show the tray icon (started with the desktop)
+  tpfilter record [stop]           the running filter saves what the pad sends, to /var/lib/tpfilter/live
   tpfilter replay FILE.csv [CAL.json]  run the filter on a recording and print what comes out
   tpfilter calibrate [options]     record this pad and learn its numbers (as root; -h shows the options)
   sudo tpfilter selftest           check the whole program on a fake pad (the real pad is not touched)
+  sudo tpfilter libinput-check FILE.csv  play a recording through the filter and show what libinput makes of it
   tpfilter version
 `, version)
 	os.Exit(2)
@@ -91,10 +93,18 @@ func main() {
 		err = installCommand(os.Args[2:])
 	case "uninstall":
 		err = uninstallCommand(os.Args[2:])
+	case "libinput-check":
+		err = libinputCheckCommand(os.Args[2:])
 	case "selftest":
 		err = selftestCommand(os.Args[2:])
 	case "tray":
 		err = trayCommand(os.Args[2:])
+	case "record": // "tpfilter record" / "tpfilter record stop": the running filter saves the pad's events
+		cmd := "record"
+		if len(os.Args) > 2 && os.Args[2] == "stop" {
+			cmd = "stop"
+		}
+		err = modeCommand([]string{cmd})
 	case "replay":
 		if len(os.Args) < 3 {
 			usage()

@@ -86,8 +86,22 @@ func TestBehaviour(t *testing.T) {
 			t.Errorf("%s: %d two-finger starts with one finger (limit %d)", nm, twos, max)
 		}
 	}
-	if twos, glides := count("two_fast"); twos < 17 || glides < 15 {
-		t.Errorf("two_fast: %d two-finger starts, %d glides (want at least 17 and 15)", twos, glides)
+	// 17 fast swipes. Swipes that start while the page still glides go on in the same virtual touch (see the
+	// glide in filter.go), so the number of two-finger starts is not a measure here; the glides are.
+	if twos, glides := count("two_fast"); twos < 1 || glides < 15 {
+		t.Errorf("two_fast: %d two-finger starts, %d glides (want at least 1 and 15)", twos, glides)
+	}
+	// fast short scrolls one after the other: a new touch during the glide must not lift the virtual fingers
+	// and touch again a few ms later (libinput takes that for a tap: a right or left click)
+	{
+		clock := 0.0
+		c := &retouchSink{t: &clock}
+		if _, err := replayClock("captures/live_fast_scrolls.csv", cal, c, &clock); err != nil {
+			t.Fatal(err)
+		}
+		if c.quick != 0 {
+			t.Errorf("live_fast_scrolls: %d new virtual touches less than 50 ms after the last one ended", c.quick)
+		}
 	}
 	if _, glides := count("two_still"); glides != 0 {
 		t.Errorf("two_still: %d glides after holding still", glides)
@@ -102,3 +116,24 @@ func (c *countSink) Write(typ, code uint16, value int32) {
 	}
 }
 func (c *countSink) Syn() {}
+
+// retouchSink counts virtual touches that start less than 50 ms after the previous one ended.
+type retouchSink struct {
+	ended      float64
+	quick, ups int
+	t          *float64
+}
+
+func (c *retouchSink) Write(typ, code uint16, value int32) {
+	if typ == EV_KEY && code == BTN_TOUCH {
+		now := *c.t
+		if value == 1 && c.ups > 0 && now-c.ended < 0.05 {
+			c.quick++
+		}
+		if value == 0 {
+			c.ended = now
+			c.ups++
+		}
+	}
+}
+func (c *retouchSink) Syn() {}

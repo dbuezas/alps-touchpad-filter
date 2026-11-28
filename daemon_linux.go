@@ -115,11 +115,11 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 	}
 	setMode(*mode)
 
-	events := make(chan []Event, 16)
+	events := make(chan []recEvent, 16)
 	gone := make(chan error, 1)
 	go func() {
 		for {
-			evs, err := src.Read()
+			evs, err := src.ReadTimed()
 			if err != nil {
 				gone <- err
 				return
@@ -147,6 +147,10 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 		case err := <-gone:
 			return err
 		case cmd := <-ctl:
+			if cmd == "record" || cmd == "stop" {
+				rec.set(cmd == "record", src.Name)
+				continue
+			}
 			if isMode(cmd) && cmd != *mode {
 				f.ReleaseAll()
 				setMode(cmd)
@@ -155,8 +159,13 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 				log.Printf("mode: %s", cmd)
 				writeState(cmd)
 			}
-		case evs := <-events:
+		case tevs := <-events:
 			now := time.Since(start).Seconds()
+			rec.write(tevs)
+			evs := make([]Event, len(tevs))
+			for i, e := range tevs {
+				evs[i] = e.ev
+			}
 			switch *mode {
 			case "raw":
 				// no filter at all: copy what the pad says (position, pressure, finger count, buttons) to the
@@ -210,7 +219,7 @@ func modeCommand(args []string) error {
 		fmt.Println(string(b))
 		return nil
 	}
-	if !isMode(args[0]) {
+	if !isMode(args[0]) && args[0] != "record" && args[0] != "stop" {
 		return fmt.Errorf("unknown mode %q (use one of: %s)", args[0], strings.Join(Modes, ", "))
 	}
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: CtlPath, Net: "unixgram"})
@@ -220,4 +229,46 @@ func modeCommand(args []string) error {
 	defer conn.Close()
 	_, err = conn.Write([]byte(args[0]))
 	return err
+}
+
+// recorder: "tpfilter record" makes the running filter save every event the pad sends, in the format of the
+// recordings in captures/ (so "tpfilter replay" can run the filter on it again), until "tpfilter record stop".
+// It is for finding out what the pad did when the filter did something wrong in normal use.
+type liveRecorder struct {
+	f    *os.File
+	path string
+}
+
+var rec liveRecorder
+
+const RecordDir = "/var/lib/tpfilter/live"
+
+func (r *liveRecorder) set(on bool, pad string) {
+	if r.f != nil {
+		r.f.Close()
+		log.Printf("recording stopped: %s", r.path)
+		r.f = nil
+	}
+	if !on {
+		return
+	}
+	os.MkdirAll(RecordDir, 0o755)
+	r.path = filepath.Join(RecordDir, time.Now().Format("2006-01-02_15-04-05")+".csv")
+	f, err := os.Create(r.path)
+	if err != nil {
+		log.Printf("cannot record: %v", err)
+		return
+	}
+	fmt.Fprintf(f, "# step=live pad=%q\n", pad)
+	r.f = f
+	log.Printf("recording to %s", r.path)
+}
+
+func (r *liveRecorder) write(evs []recEvent) {
+	if r.f == nil {
+		return
+	}
+	for _, e := range evs {
+		fmt.Fprintf(r.f, "%.6f,%d,%d,%d\n", e.t, e.ev.Type, e.ev.Code, e.ev.Value)
+	}
 }

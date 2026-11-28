@@ -16,6 +16,9 @@ func uninstallCommand(args []string) error {
 func selftestCommand(args []string) error {
 	return errors.New("this command works on Linux only")
 }
+func libinputCheckCommand(args []string) error {
+	return errors.New("this command works on Linux only")
+}
 func trayCommand(args []string) error {
 	return errors.New("this command works on Linux only")
 }

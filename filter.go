@@ -416,8 +416,25 @@ func (f *Filter) Emit(now float64, frame bool) {
 		glide.vx *= k
 		glide.vy *= k
 		inside := float64(axMin) < glide.x && glide.x < float64(axMax) && float64(ayMin) < glide.y && glide.y < float64(ayMax)
-		if st.touch != 0 || !inside || math.Abs(glide.vx)+math.Abs(glide.vy) < f.coastStop {
-			// a new touch (or the end of the glide): lift the two virtual fingers
+		if st.touch != 0 {
+			// A new touch while the page glides: stop the glide, but do NOT lift the virtual fingers. To the
+			// desktop the two fingers just stopped and go on: a lift and a new touch 10 ms later looks like a
+			// tap to it (a right or left click), and nobody can lift and touch again that fast anyway.
+			// The new touch goes on from where the glide stopped, without a jump; if it is one finger, the
+			// finger-count model switches to one as usual.
+			glide.on = false
+			two.refHas, two.curHas = false, false
+			f.offx, f.offy = sent.x-st.x, sent.y-st.y
+			f.lastRaw.has = false
+			held.on, held.until = false, 0
+			// the finger-count model starts again from "two fingers"; what it saw while the fingers were
+			// lifting (one finger, then none) must not end the gesture at once
+			f.hm.low, f.hm.lp, f.hm.seen2 = 0, 12, now
+			f.cand.has = false
+			f.Stats["catches"]++
+			f.Totals["catches"]++
+		} else if !inside || math.Abs(glide.vx)+math.Abs(glide.vy) < f.coastStop {
+			// the end of the glide: lift the two virtual fingers
 			out.Write(EV_ABS, ABS_PRESSURE, 0)
 			out.Write(EV_KEY, BTN_TOUCH, 0)
 			out.Write(EV_KEY, BTN_TOOL_DOUBLETAP, 0)
@@ -427,19 +444,20 @@ func (f *Filter) Emit(now float64, frame bool) {
 			two.refHas, two.curHas = false, false
 			eff.touch, st.touch = 0, 0 // a new touch starts cleanly on the next frame
 			return
+		} else {
+			gx, gy := roundInt(glide.x), roundInt(glide.y)
+			if gx != sent.x {
+				out.Write(EV_ABS, ABS_X, int32(gx))
+			}
+			if gy != sent.y {
+				out.Write(EV_ABS, ABS_Y, int32(gy))
+			}
+			if gx != sent.x || gy != sent.y {
+				out.Syn()
+				sent.x, sent.y = gx, gy
+			}
+			return
 		}
-		gx, gy := roundInt(glide.x), roundInt(glide.y)
-		if gx != sent.x {
-			out.Write(EV_ABS, ABS_X, int32(gx))
-		}
-		if gy != sent.y {
-			out.Write(EV_ABS, ABS_Y, int32(gy))
-		}
-		if gx != sent.x || gy != sent.y {
-			out.Syn()
-			sent.x, sent.y = gx, gy
-		}
-		return
 	}
 	lifted2 := st.touch == 0 && sent.touch != 0 && sent.n == 2 && now-glide.t < GLIDE_WAIT
 	if lifted2 {
