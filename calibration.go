@@ -58,40 +58,9 @@ func widest(bits int) (w int) {
 	return
 }
 
-// expected says how well a position filter with these numbers expects the positions of one finger: the mean
-// log of the chance it gave, before each report, to the position that came.
-func expected(eps [][]Report, cal MotionCal) float64 {
-	var sum, n float64
-	for _, e := range eps {
-		var ax [2]axis
-		started, last := false, 0.0
-		for _, r := range e {
-			if r.Z == 0 || r.Pic {
-				started = false // a hole: start again after it
-				continue
-			}
-			pos := [2]float64{float64(r.X), float64(r.Y)}
-			for i := range ax {
-				if !started {
-					ax[i].start(pos[i], cal.Noise1)
-					continue
-				}
-				ax[i].predict(r.T-last, [2]float64{cal.Calm, cal.Agile}, math.Exp(-(r.T-last)/cal.Regime))
-				_, l := ax[i].update(pos[i], cal.Noise1, 0)
-				sum, n = sum+l, n+1
-			}
-			started, last = true, r.T
-		}
-	}
-	if n == 0 {
-		return math.Inf(-1)
-	}
-	return sum / n
-}
-
 // stillWander: how far the position goes from its mean while the fingers do not move (it stays within Still for
-// 20 reports): the distance that 99 of 100 reports stay within. 0 when the recordings have no such time.
-func stillWander(eps [][]Report) float64 {
+// 20 reports): the distance that this share of the reports stays within. 0 when the recordings have no such time.
+func stillWander(eps [][]Report, share float64) float64 {
 	var dev []float64
 	for _, e := range eps {
 		for k := 0; k+20 <= len(e); k += 10 {
@@ -117,7 +86,7 @@ func stillWander(eps [][]Report) float64 {
 	if len(dev) < 200 {
 		return 0
 	}
-	return percentile(dev, 0.99)
+	return percentile(dev, share)
 }
 
 // check: a recording must look like what was asked (R11). A wrong one would teach wrong numbers.
@@ -181,6 +150,12 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 		return prev, nil, errors.New("recordings of one finger, of a two-finger scroll and of two-finger taps are all needed")
 	}
 	m := &cal.Motion
+	group2reports := func(g []taken) (out [][]Report) {
+		for _, t := range g {
+			out = append(out, t.eps...)
+		}
+		return
+	}
 	var errs []error
 	need := func(e error) { errs = append(errs, e) }
 
@@ -289,69 +264,53 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 
 	// The exact position: its noise (from the changes of the step between reports, which a finger makes
 	// small), how steady the pressure is, and how often reports come.
-	group2reports := func(g []taken) (out [][]Report) {
-		for _, t := range g {
-			out = append(out, t.eps...)
+	// With two fingers: the noise of the exact position (from the changes of the step between reports, which a
+	// finger makes small), how fast they change their speed (what is left of those changes when the noise is
+	// taken out), how steady the pressure is, and how often reports come.
+	var dd, dz, dt []float64
+	for _, e := range group2reports(two) {
+		for k := 2; k < len(e); k++ {
+			a, b, c := e[k-2], e[k-1], e[k]
+			if a.Z == 0 || b.Z == 0 || c.Z == 0 {
+				continue
+			}
+			dd = append(dd, abs(float64(a.X-2*b.X+c.X)), abs(float64(a.Y-2*b.Y+c.Y)))
+			dz = append(dz, abs(float64(c.Z-b.Z)))
+			dt = append(dt, c.T-b.T)
 		}
-		return
 	}
-	for i, group := range [][]taken{one, two} {
-		var dd, dz, dt []float64
-		for _, t := range group {
-			for _, e := range t.eps {
-				for k := 2; k < len(e); k++ {
-					a, b, c := e[k-2], e[k-1], e[k]
-					if a.Z == 0 || b.Z == 0 || c.Z == 0 {
-						continue
-					}
-					dd = append(dd, abs(float64(a.X-2*b.X+c.X)), abs(float64(a.Y-2*b.Y+c.Y)))
-					dz = append(dz, abs(float64(c.Z-b.Z)))
-					dt = append(dt, c.T-b.T)
-				}
-			}
-		}
-		noise := 1.4826 * percentile(dd, 0.5) / math.Sqrt(6)
-		press := max(percentile(dz, 0.9), 1)
-		lag := percentile(dt, 0.5)
-		need(within("noise of the position", noise, 0.2, 40))
-		need(within("time between reports", lag, 0.004, 0.05))
-		if i == 0 {
-			m.Noise1, m.Press1, m.Lag1 = noise, press, lag
+	var sq float64
+	for _, v := range dd {
+		sq += v * v
+	}
+	m.Noise2 = 1.4826 * percentile(dd, 0.5) / math.Sqrt(6)
+	m.Press2 = max(percentile(dz, 0.9), 1)
+	m.Lag2 = percentile(dt, 0.5)
+	m.Accel2 = math.Sqrt(max(sq/float64(len(dd))-6*m.Noise2*m.Noise2, 0)) / (m.Lag2 * m.Lag2)
+	need(within("noise of the position", m.Noise2, 0.2, 40))
+	need(within("time between reports", m.Lag2, 0.004, 0.05))
+	need(within("how fast two fingers change their speed", m.Accel2, 2000, 500000))
+
+	// The dead zones: how far the position goes from its mean while the fingers do not move. With one finger
+	// the zone holds 95 of 100 reports: it is felt at the start of every move of the pointer, so it must be
+	// small. With two fingers it holds 99 of 100: a scroll that moves by itself is worse than one that starts
+	// a little late.
+	for _, z := range []struct {
+		name  string
+		eps   [][]Report
+		share float64
+		still *float64
+	}{{"one finger", group2reports(one), 0.95, &m.Still1}, {"two fingers", group2reports(two), 0.99, &m.Still2}} {
+		if still := stillWander(z.eps, z.share); still > 0 {
+			*z.still = still
+			need(within("how far the position wanders while "+z.name+" do not move", still, 0.5, 80))
 		} else {
-			m.Noise2, m.Press2, m.Lag2 = noise, press, lag
-			// How far the position goes from its mean while two fingers are still: the output must not move then.
-			if still := stillWander(group2reports(group)); still > 0 {
-				m.Still = still
-				need(within("how far the position wanders while two fingers are still", still, 1, 80))
-			} else {
-				notes = append(notes, "the two fingers were never still: how far the position wanders then stays as it was")
-			}
+			notes = append(notes, "with "+z.name+" there was no time without a move: the dead zone stays as it was")
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return prev, nil, err
 	}
-
-	// The finger itself: how noisy its position is, how fast it changes its speed when calm and when agile, and
-	// how long it stays the one or the other. No rule says which report is calm: the numbers taken are the
-	// ones with which the filter expects the one-finger recordings best (it predicts each next report, and
-	// the chance it gave to what then came is the measure).
-	best := math.Inf(-1)
-	found := *m
-	for _, noise := range []float64{1, 1.5, 2, 3, 4, 6, 9} {
-		for _, calm := range []float64{300, 1000, 3000, 10000} {
-			for _, agile := range []float64{30000, 60000, 120000, 250000, 500000} {
-				for _, regime := range []float64{0.1, 0.3, 1, 3} {
-					try := *m
-					try.Noise1, try.Calm, try.Agile, try.Regime = noise, calm, agile, regime
-					if l := expected(group2reports(one), try); l > best {
-						best, found = l, try
-					}
-				}
-			}
-		}
-	}
-	*m = found
 
 	// The last check (R11): the filter with the new numbers, on the same recordings. One finger must never
 	// be two, and every tap must be one touch.

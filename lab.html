@@ -19,9 +19,8 @@ button{cursor:pointer}input{width:300px}
 <div id="top"><canvas id="pad" width="600" height="440"></canvas>
 <div><div id="verdict">-</div><div id="info"></div>
 <p id="live"><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p>
-<p id="tune">Position filter, one finger (counts from the next touch):
- noise <input id="t_noise1" size="4" style="width:60px"> calm <input id="t_calm" style="width:80px"> agile <input id="t_agile" style="width:80px"> stays <input id="t_regime" style="width:50px"> s
- <button id="t_apply">Apply</button> <button id="t_one">One Kalman: agile = calm</button> <button id="t_reset">Back to the calibration</button> <span id="t_msg"></span></p>
+<p id="tune">Dead zone, in units (counts from the next touch): one finger <input id="t_still1" style="width:60px"> two fingers <input id="t_still2" style="width:60px">
+ <button id="t_apply">Apply</button> <button id="t_reset">Back to the calibration</button> <span id="t_msg"></span></p>
 <p id="replay" style="display:none"><button id="play">Play</button> <button id="back">&lt;</button> <button id="fwd">&gt;</button> <input id="pos" type="range" min="0" value="0" style="width:420px"> <span id="when"></span><br>Arrow keys: one report back or on. Space: play or stop.</p><p id="saved"></p></div></div>
 <p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed<span style="background:var(--mut)"></span>no pressure, not used</p>
 <canvas id="c" width="1240" height="560"></canvas>
@@ -83,13 +82,12 @@ if(SHOTS){ // a recording: go through it by hand
   go(0);
   document.getElementById('tune').style.display='none';
 }else{
-const names=['noise1','calm','agile','regime'];
+const names=['still1','still2'];
 const showTune=v=>{for(const n of names)document.getElementById('t_'+n).value=v[n];};
 const tune=async q=>{const r=await fetch('/tune'+q,{method:q?'POST':'GET'});const v=await r.json();showTune(v);
   if(q)document.getElementById('t_msg').textContent='set: lift the finger and touch again';};
 tune('');
 document.getElementById('t_apply').onclick=()=>tune('?'+names.map(n=>n+'='+encodeURIComponent(document.getElementById('t_'+n).value)).join('&'));
-document.getElementById('t_one').onclick=()=>{const c=document.getElementById('t_calm').value;document.getElementById('t_agile').value=c;document.getElementById('t_apply').onclick();};
 document.getElementById('t_reset').onclick=()=>tune('?reset=1');
 const es=new EventSource('/events');
 es.onopen=()=>document.getElementById('conn').textContent='Connected.';

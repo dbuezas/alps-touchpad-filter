@@ -19,7 +19,7 @@ the code names the requirements it serves; a stage that serves none does not bel
 | R11 | The calibration never gives a nonsense result, also when the pad changes a little or a task is done wrong. |
 | R12 | The code is clean and efficient, with no unused code and no patches on patches. |
 | R13 | Still is still: while two fingers do not move, the output does not move, so the desktop does not scroll. |
-| R14 | With one finger the output is the pad's position: at most one report behind, and not smoothed (the pad's noise is under 0.1 mm there). |
+| R14 | With one finger the output is the pad's position, behind a small dead zone and nothing else: no filter. |
 
 The requirements are met as well as the pad's data allows, not in full on every recording. The misses of today
 are limits in the test (`limits` in `requirements_test.go`), so the test fails when one gets worse.
@@ -63,11 +63,16 @@ R14, one finger: the output is 2.7 units from the pad's position on average (`on
 fingers: on `tremble45` the pad's position moves 4.1 units per 10 ms and the output 0.15; on `drift45` the pad's
 position goes 6617 units in 14 s and the output 2126 (not met).
 
-The position filter has no chosen numbers: the noise of the position and how fast a finger changes its speed
-are measured from the recordings. Tried on the laptop and taken out again: choosing the smoothing that trembled
-least (the pointer felt like rubber); with one finger, not following a position far from what the filter
-expects, and running one report behind (the output stayed 100 units and more away from the finger after a
-fast move, and lagged).
+One finger has no filter: the pad's position, behind a dead zone as large as the position wanders while the
+finger is still (measured: 9 units, 0.4 mm). On `one_still_slow_fast` the still finger moves 3.46 units per
+10 ms on the pad and 0.06 in the output. Two fingers have a Kalman filter per axis, with measured noise and
+measured acceleration, and a dead zone of 19 units.
+
+Tried on the laptop with one finger and taken out again, each one because of how it felt: a Kalman filter with
+the smoothing that trembled least (rubber); not following a position far from what the filter expects (the
+output stayed 100 units and more away after a fast move); running one report behind (lag); two models of a
+finger, calm and agile, mixed by which one predicted the report (calmer and without lag in the numbers, but
+too much machinery for what it gave).
 
 Open:
 

@@ -26,7 +26,7 @@ type Lab struct {
 	mu     sync.Mutex
 	subs   map[chan []byte]bool
 	ring   []TimedPacket
-	motion MotionCal      // the numbers of the position filter in use: the page can change them, to feel what they do
+	motion MotionCal      // the numbers of the position in use: the page can change the dead zones, to feel what they do
 	first  MotionCal      // as they were at the start
 	Tune   chan MotionCal // changes from the page, for the running filter
 }
@@ -89,8 +89,8 @@ func (l *Lab) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tune: GET gives the numbers of the position filter; POST with noise1, calm, agile or regime changes them (they
-// count from the next touch), POST with reset=1 puts back the ones from the start.
+// tune: GET gives the dead zones; POST with still1 or still2 changes them (they count from the next touch), POST
+// with reset=1 puts back the ones from the start.
 func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -99,8 +99,8 @@ func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
 		if q.Get("reset") != "" {
 			l.motion = l.first
 		}
-		for name, v := range map[string]*float64{"noise1": &l.motion.Noise1, "calm": &l.motion.Calm, "agile": &l.motion.Agile, "regime": &l.motion.Regime} {
-			if f, err := strconv.ParseFloat(q.Get(name), 64); err == nil && f > 0 {
+		for name, v := range map[string]*float64{"still1": &l.motion.Still1, "still2": &l.motion.Still2} {
+			if f, err := strconv.ParseFloat(q.Get(name), 64); err == nil && f >= 0 {
 				*v = f
 			}
 		}
@@ -109,7 +109,7 @@ func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]float64{"noise1": l.motion.Noise1, "calm": l.motion.Calm, "agile": l.motion.Agile, "regime": l.motion.Regime})
+	json.NewEncoder(w).Encode(map[string]float64{"still1": l.motion.Still1, "still2": l.motion.Still2})
 }
 
 // Packet keeps a packet for "save". A nil Lab does nothing.
