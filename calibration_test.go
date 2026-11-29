@@ -15,7 +15,7 @@ func taskRecordings(t *testing.T) []*Recording {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Name != "ghosts_two" { // 2.7 s: a test for the filter, too short to be a calibration task
+		if rec.Truth["test"] == 0 { // test=1: a moment that went wrong, kept to test the filter; not a calibration task
 			recs = append(recs, rec)
 		}
 	}

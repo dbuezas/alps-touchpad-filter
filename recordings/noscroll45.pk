@@ -1,5 +1,5 @@
 # asked: two-finger scroll at 45 degrees (saved from the lab page; the user saw: "nothing happens even though the bitmap looks rather clear. it shows them horizontal, but the motion is clear")
-# truth: fingers=2 taps=0
+# truth: fingers=2 taps=0 test=1
 # recorded: 2026-11-29 20:02, the last 25 s of the saved minute, filter raw-test9 running
 0.000000 bf4623084500
 0.007585 cf60183f1841

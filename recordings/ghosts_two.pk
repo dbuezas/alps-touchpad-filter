@@ -1,5 +1,5 @@
 # asked: a short two-finger scroll
-# truth: fingers=2 taps=0 touches=1
+# truth: fingers=2 taps=0 touches=1 test=1
 # recorded: 2026-11-29, charger plugged in, with ghost fingers
 0.000000 af5416081d7e
 0.010131 af5416081a7e

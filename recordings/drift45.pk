@@ -1,5 +1,5 @@
 # asked: two fingers held still at 45 degrees (saved from the lab page; the user saw: "green circle drifts away and screen goes crazy")
-# truth: fingers=2 taps=0 touches=1 still=1
+# truth: fingers=2 taps=0 touches=1 still=1 test=1
 # recorded: 2026-11-29 19:52, 13 s cut out of the saved minute, filter raw-test8 running
 0.000000 8f0000080000
 0.018689 8f3e3908656a
