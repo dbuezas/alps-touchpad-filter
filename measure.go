@@ -168,7 +168,7 @@ func play(rec *Recording, cal Cal) outcome {
 		if !s.Touch && prev.Touch {
 			if maxFingers == 2 {
 				o.twoTouches++
-				if startFingers == 1 {
+				if startFingers == 1 && now-since >= TapTime { // a tap gets its count at its end, on purpose
 					o.lateTwo++
 				}
 			}

@@ -19,7 +19,7 @@ var testCal = func() Cal {
 // fails when one gets worse. REQUIREMENTS.md says why each one is there.
 var limits = map[string]struct{ lateTwo, lostTaps, glitches int }{
 	"diag": {1, 0, 1}, "side": {2, 0, 8}, "stack": {2, 0, 12}, "ghosts_two": {1, 0, 0}, "hscroll": {2, 0, 6}, "one": {0, 0, 31}, "ghosts_one": {0, 0, 4},
-	"taps_diag": {0, 2, 0}, "taps_side_two": {0, 3, 0}, "drift45": {0, 0, 1}, "noscroll45": {1, 0, 6},
+	"taps_diag": {0, 0, 0}, "taps_side_two": {0, 1, 0}, "drift45": {0, 0, 1}, "noscroll45": {1, 0, 6},
 	"one_still_slow_fast": {0, 0, 36}, "one_still_vibrates": {0, 0, 4},
 }
 

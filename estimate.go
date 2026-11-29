@@ -42,11 +42,13 @@ const LiftTime = 0.06
 
 type contact struct {
 	start, end float64
-	open       bool       // the fingers are still down
-	two        bool       // two fingers now, or when it ended
-	lastEv     float64    // last report with any sign of a second finger
-	shown      float64    // when the virtual pad started to show it (0 = not yet)
-	below      float64    // since when the pressure is below TouchUp (0 = it is not)
+	open       bool    // the fingers are still down
+	two        bool    // two fingers now, or when it ended
+	lastEv     float64 // last report with any sign of a second finger
+	shown      float64 // when the virtual pad started to show it (0 = not yet)
+	below      float64 // since when the pressure is below TouchUp (0 = it is not)
+	reports    int     // reports in it, and how many of them showed a sign of a second finger
+	signs      int
 	glided     bool       // the glide after it was decided
 	glide      *glide     // its glide, while it goes
 	off        [2]float64 // added to its positions: a touch that stopped a glide goes on from where the glide was
@@ -151,8 +153,10 @@ func (e *Estimator) Step(r Report) {
 	default:
 		e.sum = 0
 	}
+	c.reports++
 	if ev > 0 {
 		c.lastEv = r.T
+		c.signs++
 	}
 	// Back to one finger: the pad loses the second finger for up to Hold seconds while it still sends a picture,
 	// but when it sends none for Alone reports in a row it feels one contact only: a finger was lifted.
@@ -187,6 +191,17 @@ func (e *Estimator) Look() Look {
 	}
 	return l
 }
+
+// twoTap (R4): a tap is too short for signs in a row, so it is judged as a whole when it is over: a sign of a
+// second finger in at least half of its reports makes it a two-finger tap. The virtual pad shows it with two
+// fingers for its last TapCount seconds, and the desktop counts the most fingers of a tap. (A ghost lasts 1 or
+// 2 reports; a one-finger tap mostly has no picture at all.)
+func (c *contact) twoTap(now float64) bool {
+	return !c.open && c.end-c.start < TapTime && c.signs >= 2 && 2*c.signs >= c.reports && now >= c.shown+(c.end-c.start)-TapCount
+}
+
+// TapCount: how long a tap shows its final count before it ends.
+const TapCount = 0.02
 
 // Busy says if the virtual pad has something to show now or soon (also a glide): then At wants a call every
 // 10 ms.
@@ -224,7 +239,7 @@ func (e *Estimator) at(now float64) State {
 		}
 		if c.open || now < c.shown+(c.end-c.start) {
 			s := State{Touch: true, Fingers: 1}
-			if c.two {
+			if c.two || c.twoTap(now) {
 				s.Fingers = 2
 			}
 			t := now
