@@ -4,7 +4,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -15,9 +14,6 @@ import (
 	"sync"
 	"time"
 )
-
-//go:embed lab.html
-var labPage []byte
 
 const (
 	LabAddr = "127.0.0.1:8765" // this machine only
@@ -31,19 +27,12 @@ type Lab struct {
 	ring []TimedPacket
 }
 
-// labShot is one report with what the filter made of it.
-type labShot struct {
-	Report
-	Look
-	Out State `json:"out"`
-}
-
 func StartLab() *Lab {
 	l := &Lab{subs: map[chan []byte]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(labPage)
+		w.Write(labPage(nil))
 	})
 	mux.HandleFunc("/events", l.events)
 	mux.HandleFunc("/save", func(w http.ResponseWriter, r *http.Request) {

@@ -16,7 +16,8 @@ button{cursor:pointer}input{width:300px}
 <p>Blue columns and orange rows = the pad's picture. Black = where they cross. Red dot = the pad's exact position. Green ring = the position the filter gives to the desktop. <span id="conn"></span></p>
 <div id="top"><canvas id="pad" width="600" height="440"></canvas>
 <div><div id="verdict">-</div><div id="info"></div>
-<p><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p><p id="saved"></p></div></div>
+<p id="live"><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p>
+<p id="replay" style="display:none"><button id="play">Play</button> <button id="back">&lt;</button> <button id="fwd">&gt;</button> <input id="pos" type="range" min="0" value="0" style="width:420px"> <span id="when"></span><br>Arrow keys: one report back or on. Space: play or stop.</p><p id="saved"></p></div></div>
 <p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed</p>
 <canvas id="c" width="1240" height="560"></canvas>
 <script>
@@ -61,7 +62,21 @@ function drawStrip(){const w=c.width,H=c.height;g.clearRect(0,0,w,H);g.font='11p
     if(o&&po){g.lineWidth=2;line([po[0],po[1]],[o[0],o[1]],ok);line([po[0],po[2]],[o[0],o[2]],ok);g.lineWidth=1;}
     pr=r;po=o;});}
 function frame(){if(dirty&&!paused){drawPad();drawStrip();dirty=false}
-  if(cur&&performance.now()-last>400&&!paused){cur=null;dirty=true}requestAnimationFrame(frame)}
+  if(cur&&performance.now()-last>400&&!paused&&!SHOTS){cur=null;dirty=true}requestAnimationFrame(frame)}
+const SHOTS=null;
+if(SHOTS){ // a recording: go through it by hand
+  document.getElementById('live').style.display='none';document.getElementById('replay').style.display='';
+  document.getElementById('conn').textContent='Recording: '+SHOTS.length+' reports.';
+  const pos=document.getElementById('pos');pos.max=SHOTS.length-1;let timer=null;
+  const go=i=>{i=Math.max(0,Math.min(SHOTS.length-1,i));pos.value=i;cur=SHOTS[i];hist=SHOTS.slice(Math.max(0,i-N+1),i+1);last=1e18;
+    document.getElementById('when').textContent=cur.T.toFixed(3)+' s  (report '+(i+1)+')';dirty=true;};
+  const play=()=>{if(timer){clearInterval(timer);timer=null}else timer=setInterval(()=>{if(+pos.value>=SHOTS.length-1){clearInterval(timer);timer=null}else go(+pos.value+1)},20);
+    document.getElementById('play').textContent=timer?'Stop':'Play';};
+  pos.oninput=()=>go(+pos.value);document.getElementById('play').onclick=play;
+  document.getElementById('back').onclick=()=>go(+pos.value-1);document.getElementById('fwd').onclick=()=>go(+pos.value+1);
+  document.onkeydown=e=>{if(e.key=='ArrowLeft')go(+pos.value-1);else if(e.key=='ArrowRight')go(+pos.value+1);else if(e.key==' ')play();else return;e.preventDefault();};
+  go(0);
+}else{
 const es=new EventSource('/events');
 es.onopen=()=>document.getElementById('conn').textContent='Connected.';
 es.onerror=()=>document.getElementById('conn').textContent='Not connected: the filter is not running with --lab.';
@@ -75,5 +90,6 @@ document.onkeydown=async e=>{if(e.repeat||['Shift','Control','Alt','Meta'].inclu
   const was=paused;paused=true;const note=window.prompt('What went wrong? (Cancel = save nothing)');
   if(note!==null){const r=await fetch('/save?note='+encodeURIComponent(note),{method:'POST'});document.getElementById('saved').textContent=await r.text();}
   paused=was;dirty=true;};
+}
 frame();
 </script></body></html>

@@ -120,6 +120,11 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(os.Args[2]), f.Totals)
 			}
 		}
+	case "show": // tpfilter show FILE.pk > page.html: the lab page for a recording
+		if len(os.Args) < 3 {
+			usage()
+		}
+		err = showCommand(os.Args[2])
 	case "run2": // the new filter, from the pad's raw bytes; it takes the place of "run" when it is ready
 		err = runRaw(len(os.Args) > 2 && os.Args[2] == "--lab")
 	case "calibrate":
