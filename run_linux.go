@@ -61,7 +61,7 @@ func runRaw(withLab bool) error {
 	log.Printf("tpfilter %s, from the pad's raw bytes", version)
 	var lab *Lab // nil: no lab page
 	if withLab {
-		lab = StartLab()
+		lab = StartLab(cal.Motion)
 	}
 	said := ""
 	for {
@@ -153,6 +153,10 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 			reports++
 		}
 	}
+	var tune chan MotionCal // nil without the lab: then its case below never comes
+	if lab != nil {
+		tune = lab.Tune
+	}
 	tick := time.NewTimer(time.Hour)
 	for {
 		wait := 5 * time.Second
@@ -173,6 +177,9 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 			os.Exit(0)
 		case err := <-gone:
 			return err
+		case mc := <-tune:
+			est.cal.Motion = mc
+			log.Printf("lab: position filter now noise %.3g, calm %.6g, agile %.6g, regime %.3g s (from the next touch)", mc.Noise1, mc.Calm, mc.Agile, mc.Regime)
 		case evs := <-kernel:
 			for _, ev := range evs {
 				if ev.Type == EV_KEY && ev.Code == BTN_TOUCH {

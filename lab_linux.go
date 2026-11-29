@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -22,19 +23,23 @@ const (
 )
 
 type Lab struct {
-	mu   sync.Mutex
-	subs map[chan []byte]bool
-	ring []TimedPacket
+	mu     sync.Mutex
+	subs   map[chan []byte]bool
+	ring   []TimedPacket
+	motion MotionCal      // the numbers of the position filter in use: the page can change them, to feel what they do
+	first  MotionCal      // as they were at the start
+	Tune   chan MotionCal // changes from the page, for the running filter
 }
 
-func StartLab() *Lab {
-	l := &Lab{subs: map[chan []byte]bool{}}
+func StartLab(motion MotionCal) *Lab {
+	l := &Lab{subs: map[chan []byte]bool{}, motion: motion, first: motion, Tune: make(chan MotionCal, 4)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(labPage(nil))
 	})
 	mux.HandleFunc("/events", l.events)
+	mux.HandleFunc("/tune", l.tune)
 	mux.HandleFunc("/save", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -82,6 +87,29 @@ func (l *Lab) events(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+// tune: GET gives the numbers of the position filter; POST with noise1, calm, agile or regime changes them (they
+// count from the next touch), POST with reset=1 puts back the ones from the start.
+func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.Method == http.MethodPost {
+		q := r.URL.Query()
+		if q.Get("reset") != "" {
+			l.motion = l.first
+		}
+		for name, v := range map[string]*float64{"noise1": &l.motion.Noise1, "calm": &l.motion.Calm, "agile": &l.motion.Agile, "regime": &l.motion.Regime} {
+			if f, err := strconv.ParseFloat(q.Get(name), 64); err == nil && f > 0 {
+				*v = f
+			}
+		}
+		select {
+		case l.Tune <- l.motion:
+		default:
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]float64{"noise1": l.motion.Noise1, "calm": l.motion.Calm, "agile": l.motion.Agile, "regime": l.motion.Regime})
 }
 
 // Packet keeps a packet for "save". A nil Lab does nothing.
