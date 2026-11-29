@@ -49,11 +49,10 @@ type contact struct {
 	below      float64 // since when the pressure is below TouchUp (0 = it is not)
 	reports    int     // reports in it, and how many of them showed a sign of a second finger
 	signs      int
-	strong     int         // ... and a strong sign
-	glided     bool        // the glide after it was decided
-	glide      *glide      // its glide, while it goes
-	off        [2]float64  // added to its positions: a touch that stopped a glide goes on from where the glide was
-	still      *[2]float64 // where a young two-finger touch stands (see at)
+	strong     int        // ... and a strong sign
+	glided     bool       // the glide after it was decided
+	glide      *glide     // its glide, while it goes
+	off        [2]float64 // added to its positions: a touch that stopped a glide goes on from where the glide was
 	motion     motion
 }
 
@@ -257,23 +256,10 @@ func (e *Estimator) at(now float64) State {
 			x, y := c.motion.at(t)
 			x, y = x+c.off[0], y+c.off[1]
 			// A two-finger tap must not move (R4): libinput scrolls when two fingers move, and then there is
-			// no right click. The pad's position of two fingers jumps from one finger to the other, so it
-			// does. A touch shown with two fingers stands still until it is longer than a tap; then it goes
-			// on from there, without a jump.
-			young := now-c.shown < TapTime
-			switch {
-			case s.Fingers == 2 && young && c.still == nil:
-				c.still = &[2]float64{e.out.X, e.out.Y}
-				if !e.out.Touch {
-					c.still = &[2]float64{x, y}
-				}
-				fallthrough
-			case s.Fingers == 2 && young:
-				s.X, s.Y = c.still[0], c.still[1]
-				return s
-			case c.still != nil:
-				c.off[0], c.off[1] = c.off[0]+c.still[0]-x, c.off[1]+c.still[1]-y
-				x, y, c.still = c.still[0], c.still[1], nil
+			// no right click. A tap that gets its second finger only at its end (twoTap) was followed as one
+			// finger, whose position jumps when the pad sees the other finger: it stands still where it is.
+			if !c.two && s.Fingers == 2 && e.out.Touch {
+				x, y = e.out.X, e.out.Y
 			}
 			s.X, s.Y = x, y
 			return s

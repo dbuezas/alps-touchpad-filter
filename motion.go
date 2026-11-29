@@ -61,6 +61,9 @@ func (a *axis) update(z, noise, jump float64) (followed bool) {
 	return true
 }
 
+// TapMove: two fingers must move this far (2 mm) before the output moves: the two fingers of a tap move less.
+const TapMove = 60.0
+
 // motion follows one contact.
 type motion struct {
 	cal     MotionCal
@@ -79,6 +82,9 @@ type motion struct {
 	speeds  []speedAt  // with two fingers: the filter's speed after each report that moved it (for the glide)
 	from    [2]float64 // with two fingers: where the output was when they came
 	far     float64    // how far the output went from there
+	moved   bool       // ... and if it went further than TapMove
+	slack   float64    // the dead zone of two fingers after that: from TapMove down to Still2, as they move
+	lastP   [2]float64 // the position of the last call of at, with two fingers
 	weight  float64    // how many times less than normal the last position counted, because the pressure changed
 }
 
@@ -112,7 +118,7 @@ func (m *motion) step(r Report, two bool) {
 				m.ax[i].start(m.out[i], m.cal.Noise2) // the first position will be a jump, and set the filter's offset
 			}
 			m.was, m.wasT = m.ax, r.T
-			m.from, m.far, m.speeds = m.out, 0, nil
+			m.from, m.far, m.speeds, m.moved = m.out, 0, nil, false
 		} else {
 			m.src, m.reshift = m.out, true
 		}
@@ -198,6 +204,21 @@ func (m *motion) at(now float64) (x, y float64) {
 				p[i] = b.x + b.v*min(t-m.t, m.cal.Lag2)
 			}
 		}
+	}
+	// Two fingers that have not moved further than a two-finger tap does stand still (R4): libinput scrolls
+	// when two fingers move, and a tap that scrolls is no right click. Then the dead zone shrinks back to
+	// Still2 while the fingers move, so the output catches up the start without a jump (it moves half as
+	// fast again as the fingers until then).
+	if m.two {
+		if !m.moved {
+			if math.Hypot(p[0]-m.from[0], p[1]-m.from[1]) <= TapMove {
+				m.lastP = p
+				return m.out[0], m.out[1]
+			}
+			m.moved, m.slack = true, TapMove
+		}
+		m.slack = max(m.cal.Still2, m.slack-math.Hypot(p[0]-m.lastP[0], p[1]-m.lastP[1])/2)
+		m.lastP, dead = p, m.slack
 	}
 	for i := range p {
 		m.out[i] = min(max(m.out[i], p[i]-dead), p[i]+dead)
