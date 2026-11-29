@@ -1,6 +1,6 @@
 // The lab: a page that shows what the pad sends and what the filter makes of it, while the filter runs
 // ("tpfilter run2 --lab", then http://127.0.0.1:8765 on the laptop itself). A button saves the last seconds
-// as a recording, to look at a moment that went wrong.
+// of touching as a recording, to look at a moment that went wrong.
 package main
 
 import (
@@ -21,7 +21,7 @@ var labPage []byte
 
 const (
 	LabAddr = "127.0.0.1:8765" // this machine only
-	LabKeep = 15.0             // seconds of packets kept for "save"
+	LabKeep = 9000             // packets kept for "save": the last minute and a half with a finger on the pad
 	LabDir  = "/var/lib/tpfilter/raw"
 )
 
@@ -101,9 +101,11 @@ func (l *Lab) Packet(tp TimedPacket) {
 		return
 	}
 	l.mu.Lock()
+	// The pad sends nothing while it is not touched, so this is touch time: the time to write a note and to
+	// go to the button does not push the moment out.
 	l.ring = append(l.ring, tp)
-	for len(l.ring) > 0 && tp.T-l.ring[0].T > LabKeep {
-		l.ring = l.ring[1:]
+	if len(l.ring) > LabKeep {
+		l.ring = l.ring[len(l.ring)-LabKeep:]
 	}
 	l.mu.Unlock()
 }
@@ -134,7 +136,7 @@ func (l *Lab) save(note string) (string, int, error) {
 	pk := append([]TimedPacket(nil), l.ring...)
 	l.mu.Unlock()
 	if len(pk) == 0 {
-		return "", 0, fmt.Errorf("nothing to save: the pad sent nothing in the last %.0f seconds", LabKeep)
+		return "", 0, fmt.Errorf("nothing to save: the pad sent nothing yet")
 	}
 	if err := os.MkdirAll(LabDir, 0o755); err != nil {
 		return "", 0, err
