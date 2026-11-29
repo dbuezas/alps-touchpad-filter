@@ -66,6 +66,9 @@ func checkRequirements(t *testing.T, cal Cal) {
 		if tr["fingers"] == 1 && o.twoTouches > 0 {
 			t.Errorf("R3 %s: %d touches with two fingers, with one finger on the pad", rec.Name, o.twoTouches)
 		}
+		if tr["taps"] > 0 && o.glides > 0 {
+			t.Errorf("R15 %s: %d taps glided (a glide keeps the fingers down, so the desktop sees no tap)", rec.Name, o.glides)
+		}
 		if n := tr["taps"]; n > 0 { // R4: each tap is one touch with the right count
 			if o.touches != n || tr["fingers"] == 2 && o.twoTouches < n-lim.lostTaps {
 				t.Errorf("R4 %s: %d touches, %d of them with two fingers; the truth is %d taps with %d fingers (limit: %d lost)", rec.Name, o.touches, o.twoTouches, n, tr["fingers"], lim.lostTaps)
@@ -87,7 +90,7 @@ func checkRequirements(t *testing.T, cal Cal) {
 		}
 		if tr["fingers"] == 1 {
 			t.Logf("%-14s   R14: the output is %.1f units from the pad's position (mean), %.0f at most; %.1f ms behind", "", o.away, o.awayMax, 1000*o.lag)
-			if lim := cal.Motion.Still1 + 2; o.away > lim || o.lag > 0.008 { // the dead zone is the distance it may keep
+			if lim := cal.Motion.Still1 + 2; o.away > lim || tr["taps"] == 0 && o.lag > 0.008 { // a tap hardly moves: no lag to measure // the dead zone is the distance it may keep
 				t.Errorf("R14 %s: with one finger the output is %.1f units from the pad's position (limit %.1f) and %.1f ms behind (limit 8)", rec.Name, o.away, lim, 1000*o.lag)
 			}
 			if o.rawTremble > 0 && o.tremble > 0.4 {

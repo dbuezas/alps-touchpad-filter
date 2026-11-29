@@ -75,7 +75,10 @@ type motion struct {
 	z       int        // pressure of the last report that had pressure
 	out     [2]float64 // what at gave last: it moves only when the position leaves it by more than the dead zone
 	did     [2]string  // what the last report's position did, per axis: followed, jump, between (two blobs), no pressure
-	minZ    int        // the pressure a position needs: the one at which a touch can start
+	minZ    [2]int     // the pressure a position needs, with one and with two fingers
+	speeds  []speedAt  // with two fingers: the filter's speed after each report that moved it (for the glide)
+	from    [2]float64 // with two fingers: where the output was when they came
+	far     float64    // how far the output went from there
 	weight  float64    // how many times less than normal the last position counted, because the pressure changed
 }
 
@@ -91,7 +94,10 @@ func (m *motion) step(r Report, two bool) {
 	pos := [2]float64{float64(r.X), float64(r.Y)}
 	// A position needs pressure. With two fingers the pad's pressure falls to almost nothing in some reports,
 	// and the position of such a report is somewhere between the fingers.
-	pressed := r.Z >= m.minZ
+	pressed := r.Z >= m.minZ[0]
+	if two {
+		pressed = r.Z >= m.minZ[1]
+	}
 	if !m.moving {
 		if !pressed {
 			return
@@ -106,6 +112,7 @@ func (m *motion) step(r Report, two bool) {
 				m.ax[i].start(m.out[i], m.cal.Noise2) // the first position will be a jump, and set the filter's offset
 			}
 			m.was, m.wasT = m.ax, r.T
+			m.from, m.far, m.speeds = m.out, 0, nil
 		} else {
 			m.src, m.reshift = m.out, true
 		}
@@ -149,6 +156,12 @@ func (m *motion) step(r Report, two bool) {
 			m.did[i] = "followed"
 		}
 	}
+	if m.did[0] == "followed" || m.did[1] == "followed" {
+		m.speeds = append(m.speeds, speedAt{r.T, m.ax[0].v, m.ax[1].v})
+		if len(m.speeds) > 64 {
+			m.speeds = m.speeds[len(m.speeds)-64:]
+		}
+	}
 }
 
 func (m *motion) onBlob(i int, pos float64, bits int) bool {
@@ -188,6 +201,9 @@ func (m *motion) at(now float64) (x, y float64) {
 	}
 	for i := range p {
 		m.out[i] = min(max(m.out[i], p[i]-dead), p[i]+dead)
+	}
+	if m.two {
+		m.far = max(m.far, math.Hypot(m.out[0]-m.from[0], m.out[1]-m.from[1]))
 	}
 	return m.out[0], m.out[1]
 }

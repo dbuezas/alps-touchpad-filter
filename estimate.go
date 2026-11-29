@@ -2,9 +2,17 @@
 // REQUIREMENTS.md, named at the stage.
 package main
 
+import "math"
+
 // Cal holds every number that depends on the pad. The calibration measures them (see calibration.go).
 type Cal struct {
-	TouchDown int `json:"touch_down"` // pressure at which a contact starts: a finger near the pad stays below
+	// The sensitivity (R1, R5, R9): a contact starts at TouchDown, which a finger near the pad never reaches. It
+	// ends when the pressure stays below TouchUp for LiftTime; only a position with at least TouchUp is used.
+	TouchDown int `json:"touch_down"`
+	TouchUp   int `json:"touch_up"`
+	// Firm: one finger's position is used only with this pressure. While a finger lifts its pressure fades and
+	// its position slides away (R5); in normal use it is below this in 1 report of 100.
+	Firm int `json:"firm"`
 
 	OneX int `json:"one_x"` // widest blob of a normal single finger, in electrodes
 	OneY int `json:"one_y"`
@@ -24,15 +32,23 @@ type State struct {
 	Touch   bool
 	Fingers int     // 1 or 2 while Touch
 	X, Y    float64 // one position, also with two fingers
+	Glide   bool    // the fingers are gone and the page glides on (the virtual pad still shows them)
 }
 
 // contact is one stay of fingers on the pad.
+// LiftTime: the pressure must stay below TouchUp this long to end a contact (a moving finger dips for less).
+const LiftTime = 0.06
+
 type contact struct {
 	start, end float64
-	open       bool    // the fingers are still down
-	two        bool    // two fingers now, or when it ended
-	lastEv     float64 // last report with any sign of a second finger
-	shown      float64 // when the virtual pad started to show it (0 = not yet)
+	open       bool       // the fingers are still down
+	two        bool       // two fingers now, or when it ended
+	lastEv     float64    // last report with any sign of a second finger
+	shown      float64    // when the virtual pad started to show it (0 = not yet)
+	below      float64    // since when the pressure is below TouchUp (0 = it is not)
+	glided     bool       // the glide after it was decided
+	glide      *glide     // its glide, while it goes
+	off        [2]float64 // added to its positions: a touch that stopped a glide goes on from where the glide was
 	motion     motion
 }
 
@@ -42,6 +58,8 @@ type Estimator struct {
 	sum      float64   // evidence for a second finger, 1 = enough
 	lastTwo  float64   // last report where the evidence was enough
 	contacts []contact // the ones the virtual pad has not finished showing; the last one can be open
+	caught   bool      // a new touch stopped a glide: it is shown at once, from where the glide was
+	out      State     // what At gave last
 }
 
 func NewEstimator(cal Cal) *Estimator { return &Estimator{cal: cal} }
@@ -89,13 +107,23 @@ func (e *Estimator) Step(r Report) {
 	}
 	was := c != nil && c.open
 
-	// Contact (R1, R9): the pad feels something. A contact starts with pressure; a finger that only comes
-	// near gives little, or a picture alone. Then the pressure can fall to 0 for a few reports in the middle
-	// of a two-finger touch, but the picture still shows the fingers.
-	// A contact that ended less than Wait ago is still the same one: any sign of a finger takes it up again,
-	// and its gap is never shown.
+	// Contact (R1, R9): it starts with the pressure of a touch (two fingers that are not side by side press
+	// less than one: with a picture, TouchUp is enough). It ends when the pressure stays below TouchUp for
+	// LiftTime and the picture shows no fingers: a moving finger dips for a shorter time, and with two fingers
+	// the pressure falls to 0 for a few reports while the picture still shows them. A contact that ended less
+	// than Wait ago is still the same one: any sign of a finger takes it up again, and its gap is never shown.
 	recent := was || c != nil && r.T-c.end < e.cal.Wait
-	if !(r.Z >= e.cal.TouchDown || recent && (r.Z > 0 || seen)) {
+	press := r.Z >= e.cal.TouchUp
+	if was {
+		switch {
+		case press || seen:
+			c.below = 0
+		case c.below == 0:
+			c.below = r.T
+		}
+	}
+	held := was && r.Z > 0 && r.T-c.below < LiftTime
+	if !(r.Z >= e.cal.TouchDown || seen && press || recent && (press || seen || held)) {
 		if was {
 			c.open, c.end = false, r.T
 		}
@@ -105,7 +133,7 @@ func (e *Estimator) Step(r Report) {
 		if recent {
 			c.open = true
 		} else {
-			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1, motion: motion{cal: e.cal.Motion, minZ: e.cal.TouchDown}})
+			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1, motion: motion{cal: e.cal.Motion, minZ: [2]int{e.cal.Firm, e.cal.TouchUp}}})
 			c = &e.contacts[len(e.contacts)-1]
 			e.sum = 0
 		}
@@ -151,23 +179,40 @@ func (e *Estimator) Look() Look {
 	return l
 }
 
-// Busy says if the virtual pad has something to show now or soon: then At wants a call every 10 ms.
+// Busy says if the virtual pad has something to show now or soon (also a glide): then At wants a call every
+// 10 ms.
 func (e *Estimator) Busy() bool { return len(e.contacts) > 0 }
 
 // At gives the state of the virtual pad for the time now.
 //
 // The virtual pad shows each contact Wait seconds late (R2, R1, R9). In that time a second finger that lands
 // too shows its first sign, so the touch starts with the right count; while there are signs of a second
-// finger that are not yet enough, the start waits for the answer. A touch lasts as long as its contact did.
+// finger that are not yet enough, the start waits for the answer. A touch lasts as long as its contact did,
+// and a fast two-finger swipe glides on after it (R15).
 func (e *Estimator) At(now float64) State {
+	e.out = e.at(now)
+	return e.out
+}
+
+func (e *Estimator) at(now float64) State {
 	for len(e.contacts) > 0 {
 		c := &e.contacts[0]
 		if c.shown == 0 {
-			undecided := c.open && !c.two && c.lastEv >= 0 && now-c.lastEv < e.cal.Wait
-			if now < c.start+e.cal.Wait || undecided {
-				return State{}
+			if e.caught { // the fingers came back while the page glided: to the desktop they never left
+				e.caught = false
+				c.shown = now
+				if !c.two { // they are taken for the two fingers of the glide until the picture says otherwise
+					c.two, e.lastTwo = true, now
+				}
+				x, y := c.motion.at(now)
+				c.off = [2]float64{e.out.X - x, e.out.Y - y}
+			} else {
+				undecided := c.open && !c.two && c.lastEv >= 0 && now-c.lastEv < e.cal.Wait
+				if now < c.start+e.cal.Wait || undecided {
+					return State{}
+				}
+				c.shown = now
 			}
-			c.shown = now
 		}
 		if c.open || now < c.shown+(c.end-c.start) {
 			s := State{Touch: true, Fingers: 1}
@@ -179,7 +224,25 @@ func (e *Estimator) At(now float64) State {
 				t = c.end
 			}
 			s.X, s.Y = c.motion.at(t)
+			s.X, s.Y = s.X+c.off[0], s.Y+c.off[1]
 			return s
+		}
+		if !c.glided {
+			c.glided = true
+			// a touch as short as a tap stays a tap for the desktop (R4): the glide would keep the fingers down
+			long := c.end-c.start > TapTime+0.02
+			if vx, vy := swipeSpeed(c.motion.speeds); c.two && long && c.motion.far >= GlideMin && math.Hypot(vx, vy) >= GlideStart {
+				x, y := c.motion.at(c.end)
+				c.glide = &glide{t0: now, x0: x + c.off[0], y0: y + c.off[1], vx: vx, vy: vy}
+			}
+		}
+		if c.glide != nil {
+			x, y, on := c.glide.at(now)
+			if on && len(e.contacts) == 1 {
+				return State{Touch: true, Fingers: 2, X: x, Y: y, Glide: true}
+			}
+			e.caught = on // a new touch stops the glide
+			e.out.X, e.out.Y = x, y
 		}
 		e.contacts = e.contacts[1:]
 	}

@@ -166,7 +166,16 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 		eps [][]Report
 	}
 	var one, two, tap2 []taken
+	var near []float64 // pressures of a finger near the pad, not touching
 	for _, rec := range recs {
+		if rec.Truth["near"] == 1 {
+			for _, r := range rec.Reports() {
+				if r.Z > 0 && !r.Pic {
+					near = append(near, float64(r.Z))
+				}
+			}
+			continue
+		}
 		t := taken{rec, episodes(rec.Reports())}
 		if e := check(rec, t.eps); e != nil {
 			return prev, nil, e
@@ -324,6 +333,33 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 	need(within("noise of the position", m.Noise2, 0.2, 40))
 	need(within("time between reports", m.Lag2, 0.004, 0.05))
 	need(within("how fast two fingers change their speed", m.Accel2, 2000, 500000))
+
+	// The sensitivity: a finger near the pad (on thin cardboard) reaches the pressure of a light touch, so the
+	// two cannot be told apart fully (on my pad a near finger's pressure has a median of 96, a real one's of
+	// 114). A touch starts where the near finger is in 1 report of 10.
+	if len(near) > 300 {
+		cal.TouchDown = int(percentile(near, 0.9))
+		need(within("pressure at which a touch starts", float64(cal.TouchDown), float64(cal.TouchUp)+1, 127))
+	} else {
+		notes = append(notes, "no recording of a finger near the pad: the pressure at which a touch starts stays as it was")
+	}
+
+	// Firm: the pressure of one finger in the middle of its touches, without the start and the lift, is below
+	// this in 1 report of 100.
+	var mid []float64
+	for _, e := range group2reports(one) {
+		for k := 3; k < len(e)-12; k++ {
+			if !e[k].Pic && e[k].Z > 0 {
+				mid = append(mid, float64(e[k].Z))
+			}
+		}
+	}
+	if len(mid) > 300 {
+		cal.Firm = int(percentile(mid, 0.01))
+		need(within("pressure of a firm finger", float64(cal.Firm), float64(cal.TouchUp), 127))
+	} else {
+		notes = append(notes, "too little of one finger: the firm pressure stays as it was")
+	}
 
 	// The dead zones: how far the position goes from its mean while the fingers do not move. With one finger
 	// the zone holds 95 of 100 reports: it is felt at the start of every move of the pointer, so it must be

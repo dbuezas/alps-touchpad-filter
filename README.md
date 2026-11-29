@@ -43,8 +43,10 @@ listens to the bytes themselves with a kprobe trace event on `serio_interrupt`, 
 the pad's port, so the keyboard's bytes are never read. It only listens: the kernel driver works as before,
 and the filter only makes its pad silent.
 
-- **Touch**: starts with pressure, and stays while the picture shows the fingers, also in the reports where
-  the pad's pressure falls to nothing with two fingers. A touch on the virtual pad starts 45 ms late, so that
+- **Touch**: starts at a pressure that a finger near the pad (not touching) seldom reaches, and ends when the
+  pressure stays below a lower one for 60 ms; it stays while the picture shows the fingers, also in the
+  reports where the pad's pressure falls to nothing with two fingers. While a finger lifts, its pressure fades
+  and its position slides: a position is used only while the finger presses firmly. A touch on the virtual pad starts 45 ms late, so that
   it starts with the right number of fingers.
 - **How many fingers**: the pad can see at most two. A second blob in the picture, or one blob too wide for
   one finger, is a sign of a second finger; enough signs in a row make two fingers. A ghost makes a second
@@ -54,15 +56,17 @@ and the filter only makes its pad silent.
 - **Position with two fingers**: the pad's position is one finger's, then the other's, comes half as often and
   is noisy. A Kalman filter per axis makes one smooth position, with twice as many points as reports, and a
   dead zone, so that still fingers do not scroll.
+- **Momentum**: after a fast two-finger swipe the page goes on, slower and slower; a new touch stops it. A touch
+  as short as a tap never glides, so a two-finger tap stays a right click.
 
 Every number comes from the calibration. `REQUIREMENTS.md` lists what the filter must do, how well it does it
 on my recordings, and what is still open.
 
 ## Calibration
 
-`sudo tpfilter calibrate` shows 10 short tasks full screen in your browser: one finger moving and still, taps,
-two-finger scrolls side by side, diagonal both ways and one above the other, two fingers still, two-finger
-taps. Each task waits until you press SPACE, and starts when you touch the pad. R repeats the task before,
+`sudo tpfilter calibrate` shows 11 short tasks full screen in your browser: one finger moving, near the pad
+(on thin cardboard, about 1 mm: a cereal box) and still, taps, two-finger scrolls side by side, diagonal both
+ways and one above the other, two fingers still, two-finger taps. Each task waits until you press SPACE, and starts when you touch the pad. R repeats the task before,
 Esc stops and keeps the old calibration.
 
 Each recording is checked first: when it does not look like what was asked (one finger where two were asked,
@@ -88,7 +92,7 @@ one static program. `go test` runs the filter on every recording in `recordings/
 | File | What it is |
 |---|---|
 | `pad.go`, `recording.go` | The packets, and recordings of them (`recordings/*.pk`: one packet per line, what is true about it in the header). |
-| `estimate.go`, `motion.go` | The filter: touch, finger count, position. No system calls, so it runs the same on the pad and on recordings. |
+| `estimate.go`, `motion.go`, `glide.go` | The filter: touch, finger count, position. No system calls, so it runs the same on the pad and on recordings. |
 | `calibration.go`, `calibrate*.go` | Measuring the numbers from recordings, and the guided recording. |
 | `measure.go`, `requirements_test.go` | What the virtual pad does with a recording, as numbers, and the requirement checks. |
 | `tap_linux.go`, `run_linux.go`, `evdev_linux.go` | The running program: the pad's bytes, the virtual pad, the modes. |

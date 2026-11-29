@@ -202,7 +202,7 @@ func runPad(src *InputDevice, cal Cal, mode *string, ctl <-chan string, lab *Lab
 	defer tap.Close()
 	u, err := NewUInput(src.Name+Suffix, src.ID.Bustype, src.ID.Vendor, src.ID.Product, src.ID.Version,
 		[]uint16{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_TOUCH, BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP},
-		[]AbsAxis{{ABS_X, AbsInfo{Max: PadW, Resolution: ax.Resolution}}, {ABS_Y, AbsInfo{Max: PadH, Resolution: ay.Resolution}}},
+		[]AbsAxis{{ABS_X, AbsInfo{Min: -OutPad, Max: PadW + OutPad, Resolution: ax.Resolution}}, {ABS_Y, AbsInfo{Min: -OutPad, Max: PadH + OutPad, Resolution: ay.Resolution}}},
 		[]uint16{INPUT_PROP_POINTER})
 	if err != nil {
 		return err

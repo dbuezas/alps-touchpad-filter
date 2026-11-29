@@ -37,7 +37,7 @@ function drawPad(){const f=cur,cw=40,ch=40;pg.clearRect(0,0,600,440);
   if(!f||(!f.contact&&!f.out.Touch)){v.textContent='no touch';v.style.color=css('--mut');info.textContent='';return}
   if(f.Z>0){pg.fillStyle='#e11d48';pg.beginPath();pg.arc(f.X/2000*600,f.Y/1400*440,6,0,7);pg.fill();}
   if(f.out.Touch){pg.strokeStyle=css('--ok');pg.lineWidth=3;pg.beginPath();pg.arc(f.out.X/2000*600,f.out.Y/1400*440,14,0,7);pg.stroke();pg.lineWidth=1;}
-  v.textContent=!f.out.Touch?'contact, not shown yet':f.out.Fingers==2?'TWO fingers':'one finger';v.style.color=css(f.out.Fingers==2?'--ok':'--fg');
+  v.textContent=!f.out.Touch?'contact, not shown yet':f.out.Glide?'gliding':f.out.Fingers==2?'TWO fingers':'one finger';v.style.color=css(f.out.Fingers==2?'--ok':'--fg');
   info.textContent=`pad      x ${f.X}  y ${f.Y}  pressure ${f.Z}\n`+
     (f.Pic?`picture  X ${bits(f.ColBits,15)}\n         Y ${bits(f.RowBits,11)}\n`:`picture  none\n\n`)+
     `second finger: this report ${['no sign','weak sign','strong sign'][f.ev]}, sum ${f.sum.toFixed(2)} (1 = two)\n`+

@@ -51,6 +51,8 @@ const tapHelp = "Quick, light taps, each one in a different place.\nTake your ti
 
 var calTasks = []calTask{
 	{"one_move", 45, "fingers=1 taps=0", "ONE finger, as in everyday use: move over the WHOLE pad", "Slow and fast lines, out to all four edges and into all corners. Do not lift."},
+	{"near", 25, "near=1", "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
+		"Cardboard about 1 mm thick (like a cereal box), or a sheet of paper folded 3 times. Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."},
 	{"one_still", 20, "fingers=1 taps=0", "ONE finger: hold it still, then move a little", "Follow the screen. Do not lift."},
 	{"taps", 120, "fingers=1 taps=10", "ONE finger: tap 10 times", tapHelp},
 	{"two_side", 20, "fingers=2 taps=0", "TWO fingers SIDE BY SIDE: scroll up and down, then left and right", "Keep BOTH fingers on the pad. Lift them a few times."},
@@ -88,7 +90,7 @@ var calGuide = map[string][]guideStep{
 
 // Tasks that should reach every part of the pad: the screen shows a live map of the pad (grey = not visited
 // yet, yellow = a little, green = enough). It is a guide only.
-var calCover = map[string]bool{"one_move": true, "two_side": true}
+var calCover = map[string]bool{"one_move": true, "near": true, "two_side": true}
 
 const (
 	mapGX, mapGY = 10, 7 // cells across the pad in the live map
@@ -130,7 +132,8 @@ func (r *recorder) run(steps []calTask) error {
 		return err
 	}
 	r.ui.show(uiState{Big: fmt.Sprintf("Touchpad calibration: %d short tasks", len(steps)),
-		Small: "Plug the charger in: that is when the pad is at its worst.\n\n" +
+		Small: "You need:\n- the charger plugged in (that is when the pad is at its worst)\n" +
+			"- thin cardboard, about 1 mm, like a cereal box. Or a sheet of paper folded 3 times.\n\n" +
 			"Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n" +
 			"Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop."})
 	if r.ui.waitKey(-1) == "quit" {

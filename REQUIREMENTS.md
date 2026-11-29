@@ -20,6 +20,7 @@ the code names the requirements it serves; a stage that serves none does not bel
 | R12 | The code is clean and efficient, with no unused code and no patches on patches. |
 | R13 | Still is still: while two fingers do not move, the output does not move, so the desktop does not scroll. |
 | R14 | With one finger the output is the pad's position, behind a small dead zone and nothing else: no filter. |
+| R15 | After a fast two-finger swipe the page glides on and slows down; a new touch stops it; a tap never glides. |
 
 The requirements are met as well as the pad's data allows, not in full on every recording. The misses of today
 are limits in the test (`limits` in `requirements_test.go`), so the test fails when one gets worse.
@@ -33,9 +34,13 @@ for both), `tap_linux.go` and `run_linux.go` (the running program), `calibrate.g
 `lab*` (the page that shows what the filter does, live or for a recording). `cal.default.json` is what the
 calibration learns from `recordings/`; a test keeps it so.
 
-Not there yet: a recording of a finger near the pad (the pressure at which a touch starts is set by hand),
-the second take of each calibration task (R11: learn on one, check on the other), momentum after a swipe
-(not a requirement so far).
+The sensitivity: a touch starts at `touch_down` (learned from the task "near"; 102 on my pad, from the old
+calibration, until there is a raw recording of it), ends when the pressure stays below `touch_up` (75) for
+60 ms, and one finger's position is used only above `firm` (84, measured: in the middle of a touch 1 report of
+100 is below). On `lift_moves` that leaves a slide of 12 units at a lift (median of 34 lifts) where it was 47.
+Momentum (R15) is in `glide.go`; the requirement measures leave the glide out.
+
+Not there yet: `touch_up` is not learned (set by hand), the second take of each calibration task (R11: learn on one, check on the other).
 
 With the learned numbers. "Pad" is what the desktop would get without the filter: the pad's last report.
 

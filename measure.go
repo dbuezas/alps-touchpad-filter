@@ -9,6 +9,7 @@ func abs(v float64) float64 { return math.Abs(v) }
 // outcome is what the virtual pad did during one recording.
 type outcome struct {
 	touches             int     // touches shown
+	glides              int     // R15: glides after a touch
 	twoTouches          int     // touches that had two fingers at some time
 	lateTwo             int     // R2: touches that started with one finger and went to two
 	taps                [3]int  // touches short enough to be a tap for the desktop, by finger count
@@ -52,17 +53,18 @@ const Glitch = 60.0
 
 // rawAt gives the pad's own position at a time: that of its last report with pressure. It is what the desktop
 // has at that moment when there is no filter.
-func rawAt(reports []Report, i int, now float64) (x, y float64, ok bool) {
+func rawAt(reports []Report, i int, now float64) (x, y float64, z int, ok bool) {
 	for i > 0 && (reports[i-1].T > now || reports[i-1].Z == 0) {
 		i--
 	}
 	if i == 0 || now-reports[i-1].T > 0.05 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return float64(reports[i-1].X), float64(reports[i-1].Y), true
+	return float64(reports[i-1].X), float64(reports[i-1].Y), reports[i-1].Z, true
 }
 
-// TapTime: libinput takes a touch shorter than this (and still) for a tap.
+// TapTime: libinput takes a touch shorter than this (and still) for a tap. (The glide uses it too: a touch that
+// short never glides.)
 const TapTime = 0.18
 
 func play(rec *Recording, cal Cal) outcome {
@@ -76,7 +78,25 @@ func play(rec *Recording, cal Cal) outcome {
 	var hist [][2]float64 // output positions of this touch, one per 10 ms
 	var rhist [][2]float64
 	var lagNum, lagDen, n, stillN, awayN float64
-	var tNum, tDen, tN float64 // lag of this touch
+	gliding := false
+	// lag of this touch: (pad - output) against the pad's speed, per axis, with a constant taken out (a touch
+	// that stopped a glide goes on from where the glide was: its output has an offset to the pad on purpose)
+	var tN float64
+	var sd, sv, sdv, svv [2]float64
+	addLag := func() {
+		var num, den float64
+		for d := 0; d < 2; d++ {
+			if tN > 0 {
+				num += sdv[d] - sd[d]*sv[d]/tN
+				den += svv[d] - sv[d]*sv[d]/tN
+			}
+		}
+		lagNum, lagDen = lagNum+num, lagDen+den
+		if tN >= 30 && den > 0 {
+			o.lagWorst = max(o.lagWorst, num/den)
+		}
+		tN, sd, sv, sdv, svv = 0, [2]float64{}, [2]float64{}, [2]float64{}, [2]float64{}
+	}
 	startFingers, maxFingers := 0, 0
 	end := reports[len(reports)-1].T + 2*cal.Wait + 0.05
 	i := 0
@@ -86,22 +106,29 @@ func play(rec *Recording, cal Cal) outcome {
 			i++
 		}
 		s := e.At(now)
+		if s.Glide { // the requirements are about the touches; the glide after one is not part of it
+			if !gliding {
+				o.glides++
+			}
+			s = State{}
+		}
+		gliding = e.out.Glide
 		if s.Touch && !prev.Touch {
 			o.touches++
 			since, startFingers, maxFingers = now, s.Fingers, s.Fingers
 			x0, y0, far, hist, rhist = s.X, s.Y, 0, nil, nil
-			tNum, tDen, tN = 0, 0, 0
 		}
 		if s.Touch {
 			far = max(far, abs(s.X-x0), abs(s.Y-y0))
 			hist = append(hist, [2]float64{s.X, s.Y})
-			if rx, ry, ok := rawAt(reports, i, now); ok && len(rhist) == len(hist)-1 {
+			rx, ry, rz, ok := rawAt(reports, i, now)
+			if ok && len(rhist) == len(hist)-1 {
 				rhist = append(rhist, [2]float64{rx, ry})
 			} else {
 				tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
 				hist, rhist = hist[:0], rhist[:0] // a hole in the pad's data: start the comparison again
 			}
-			if k := len(hist); k >= 1 {
+			if k := len(hist); k >= 1 && rz >= cal.Firm { // while a finger lifts, its position is not the finger's (R5)
 				d := max(abs(hist[k-1][0]-rhist[k-1][0]), abs(hist[k-1][1]-rhist[k-1][1]))
 				o.away, o.awayMax, awayN = o.away+d, max(o.awayMax, d), awayN+1
 			}
@@ -122,10 +149,8 @@ func play(rec *Recording, cal Cal) outcome {
 						o.rawGlitches++
 					}
 					v := (rhist[k-1][d] - rhist[k-3][d]) / 0.02 // the pad's speed
-					lagNum += (rhist[k-2][d] - hist[k-2][d]) * v
-					lagDen += v * v
-					tNum += (rhist[k-2][d] - hist[k-2][d]) * v
-					tDen += v * v
+					behind := rhist[k-2][d] - hist[k-2][d]
+					sd[d], sv[d], sdv[d], svv[d] = sd[d]+behind, sv[d]+v, sdv[d]+behind*v, svv[d]+v*v
 				}
 				n++
 				tN++
@@ -151,9 +176,7 @@ func play(rec *Recording, cal Cal) outcome {
 				o.taps[maxFingers]++
 			}
 			o.travel = append(o.travel, far)
-			if tN >= 30 && tDen > 0 {
-				o.lagWorst = max(o.lagWorst, tNum/tDen)
-			}
+			addLag()
 			tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
 			hist, rhist = nil, nil
 		}

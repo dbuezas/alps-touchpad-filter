@@ -1,5 +1,7 @@
 {
- "touch_down": 30,
+ "touch_down": 102,
+ "touch_up": 75,
+ "firm": 84,
  "one_x": 3,
  "one_y": 4,
  "max_x": 4,
