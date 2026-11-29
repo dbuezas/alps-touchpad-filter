@@ -1,5 +1,5 @@
 // The tray icon: "tpfilter tray", started with the desktop as the logged-in user. Its menu switches the filter
-// on and off, and multitouch on and off, starts the calibration and opens the report. It talks to the desktop's tray over D-Bus
+// between its modes, starts the calibration and opens the report. It talks to the desktop's tray over D-Bus
 // (StatusNotifierItem), so it needs no GTK.
 package main
 
@@ -17,6 +17,13 @@ import (
 
 	"fyne.io/systray"
 )
+
+var modeLabels = map[string]string{
+	"on":     "Filter on, with two-finger scrolling",
+	"single": "Filter on, one finger only (nothing can scroll by mistake)",
+	"raw":    "No filter, with two-finger scrolling (the touchpad's own data)",
+	"off":    "Filter off (the touchpad as it is when the filter is not installed)",
+}
 
 // padIcon draws a small touchpad: a rounded frame with two buttons at the bottom. slash = the filter does
 // nothing now; dim = the filter is not running.
@@ -98,10 +105,12 @@ func trayReady() {
 	pad := systray.AddMenuItem("", "")
 	pad.Disable()
 	systray.AddSeparator()
-	filter := systray.AddMenuItemCheckbox("Filter", "", false)
-	multi := systray.AddMenuItemCheckbox("Multitouch", "", false)
+	items := map[string]*systray.MenuItem{}
+	for _, m := range Modes {
+		items[m] = systray.AddMenuItemCheckbox(modeLabels[m], "", false)
+	}
 	systray.AddSeparator()
-	calibrate := systray.AddMenuItem("Calibrate the touchpad ... (about 4 minutes)", "")
+	calibrate := systray.AddMenuItem("Calibrate the touchpad ... (about 5 minutes)", "")
 	report := systray.AddMenuItem("Show the calibration report", "")
 	note := systray.AddMenuItem("Not calibrated on this touchpad yet", "")
 	note.Disable()
@@ -111,13 +120,11 @@ func trayReady() {
 	shown := "?" // what the icon shows now, so that nothing is redrawn when nothing changed
 	refresh := func() {
 		st := filterState()
-		var sw Switches
-		sw.Filter, _ = st["filter"].(bool)
-		sw.Multitouch, _ = st["multitouch"].(bool)
+		mode, _ := st["mode"].(string)
 		name, _ := st["pad"].(string)
 		own, _ := st["own_calibration"].(bool)
 		_, err := os.Stat(ReportPath)
-		key := sw.String() + "|" + name + "|" + map[bool]string{true: "own", false: ""}[own] + map[bool]string{true: "|report", false: ""}[err == nil]
+		key := mode + "|" + name + "|" + map[bool]string{true: "own", false: ""}[own] + map[bool]string{true: "|report", false: ""}[err == nil]
 		if st == nil {
 			key = "down"
 		}
@@ -132,7 +139,7 @@ func trayReady() {
 			head.SetTitle("Touchpad filter: NOT running")
 			pad.Hide()
 		default:
-			if !sw.Filter {
+			if mode == "off" || mode == "raw" {
 				systray.SetIcon(icons["off"])
 			} else {
 				systray.SetIcon(icons["on"])
@@ -143,26 +150,20 @@ func trayReady() {
 			}
 			pad.SetTitle(name)
 			pad.Show()
-			tip = "Touchpad: " + sw.String()
+			tip = "Touchpad filter: " + modeLabels[mode]
 		}
 		systray.SetTooltip(tip)
 		systray.SetTitle("Touchpad filter")
-		o := map[bool]string{true: "on", false: "off"}
-		for _, x := range []struct {
-			it   *systray.MenuItem
-			name string
-			on   bool
-		}{{filter, "Filter", sw.Filter}, {multi, "Multitouch", sw.Multitouch}} {
-			x.it.SetTitle(x.name + ": " + o[x.on])
-			if x.on {
-				x.it.Check()
+		for m, it := range items {
+			if m == mode {
+				it.Check()
 			} else {
-				x.it.Uncheck()
+				it.Uncheck()
 			}
 			if st == nil {
-				x.it.Disable()
+				it.Disable()
 			} else {
-				x.it.Enable()
+				it.Enable()
 			}
 		}
 		if err == nil {
@@ -179,20 +180,19 @@ func trayReady() {
 	refresh()
 
 	clicked := make(chan string, 4)
-	for name, it := range map[string]*systray.MenuItem{"filter": filter, "multitouch": multi} {
-		go func(name string, it *systray.MenuItem) {
+	for m, it := range items {
+		go func(m string, it *systray.MenuItem) {
 			for range it.ClickedCh {
-				clicked <- name
+				clicked <- m
 			}
-		}(name, it)
+		}(m, it)
 	}
 	go func() {
 		tick := time.NewTicker(3 * time.Second)
 		for {
 			select {
-			case name := <-clicked: // the switch goes to the other side
-				on, _ := filterState()[name].(bool)
-				switchCommand([]string{name, map[bool]string{true: "off", false: "on"}[on]})
+			case m := <-clicked:
+				modeCommand([]string{m})
 				time.Sleep(300 * time.Millisecond)
 				shown = "?" // the click changed the check mark: draw it again from the real state
 				refresh()

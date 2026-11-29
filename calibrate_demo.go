@@ -5,24 +5,19 @@ import (
 	"time"
 )
 
-// fakePad stands in for the touchpad in "tpfilter calibrate --demo": one finger that wanders over the pad for
-// about three seconds, lifts for half a second, and comes back. It sends position packets only.
+// fakePad stands in for the touchpad in "tpfilter calibrate --demo" and in the tests: one finger that
+// wanders over the pad for about three seconds, lifts for half a second, and comes back.
 type fakePad struct {
-	ch   chan []TimedPacket
+	ch   chan []recEvent
 	stop chan struct{}
 }
 
-// positionPacket is the 6-byte packet an ALPS v3 pad sends for one finger.
-func positionPacket(x, y, z int) Packet {
-	return Packet{byte(0x8f | (x&3)<<4), byte(x >> 4 & 0x7f), byte(y >> 4 & 0x7f), 0x08, byte((x>>2&3)<<4 | y&0x0f), byte(z & 0x7f)}
-}
-
 func newFakePad() *fakePad {
-	p := &fakePad{ch: make(chan []TimedPacket, 256), stop: make(chan struct{})}
+	p := &fakePad{ch: make(chan []recEvent, 256), stop: make(chan struct{})}
 	go func() {
-		tick := time.NewTicker(10 * time.Millisecond) // a real pad reports this often with one finger
+		tick := time.NewTicker(10 * time.Millisecond) // a real pad reports about this often
 		defer tick.Stop()
-		start, down := time.Now(), false
+		start, down := time.Now(), false // down: the finger is on the pad
 		for {
 			select {
 			case <-p.stop:
@@ -31,18 +26,24 @@ func newFakePad() *fakePad {
 			case now := <-tick.C:
 				s := now.Sub(start).Seconds()
 				t := float64(now.UnixNano()) / 1e9
-				var pk Packet
+				ev := func(typ, code uint16, v int) recEvent { return recEvent{t, Event{typ, code, int32(v)}} }
+				var b []recEvent
 				switch want := math.Mod(s, 3.6) < 3.1; {
 				case want:
-					pk, down = positionPacket(1000+int(980*math.Sin(s*1.3)), 700+int(690*math.Sin(s*2.9+1)), 108+int(8*math.Sin(s*7))), true
+					// a real pad says "touch" once; this one repeats it, so a task that starts while the
+					// finger is down shows it on the map at once
+					b = append(b, ev(EV_KEY, BTN_TOUCH, 1), ev(EV_KEY, BTN_TOOL_FINGER, 1), ev(EV_ABS, ABS_X, 1000+int(980*math.Sin(s*1.3))), ev(EV_ABS, ABS_Y, 700+int(690*math.Sin(s*2.9+1))),
+						ev(EV_ABS, ABS_PRESSURE, 108+int(8*math.Sin(s*7))), ev(EV_SYN, 0, 0))
+					down = true
 				case down:
-					pk, down = positionPacket(0, 0, 0), false
-				default:
-					continue
+					b = append(b, ev(EV_ABS, ABS_PRESSURE, 0), ev(EV_KEY, BTN_TOUCH, 0), ev(EV_KEY, BTN_TOOL_FINGER, 0), ev(EV_SYN, 0, 0))
+					down = false
 				}
-				select {
-				case p.ch <- []TimedPacket{{t, pk}}:
-				default: // nobody is recording
+				if b != nil {
+					select {
+					case p.ch <- b:
+					default: // nobody is recording
+					}
 				}
 			}
 		}
@@ -50,7 +51,8 @@ func newFakePad() *fakePad {
 	return p
 }
 
-func (p *fakePad) Name() string                  { return "fake pad" }
-func (p *fakePad) ButtonPad() bool               { return false }
-func (p *fakePad) Batches() <-chan []TimedPacket { return p.ch }
-func (p *fakePad) Close()                        { close(p.stop) }
+func (p *fakePad) Name() string               { return "fake pad" }
+func (p *fakePad) Range() [4]int              { return [4]int{0, 2000, 0, 1400} }
+func (p *fakePad) ButtonPad() bool            { return false }
+func (p *fakePad) Batches() <-chan []recEvent { return p.ch }
+func (p *fakePad) Close()                     { close(p.stop) }

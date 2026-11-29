@@ -99,7 +99,7 @@ func installCommand(args []string) error {
 	}
 	fmt.Println("The filter is running.")
 	fmt.Println("Next: 1) log out and in again (the desktop then uses the clean touchpad's settings, and shows the tray icon)")
-	fmt.Println("      2) teach it your touchpad, about 4 minutes:   sudo tpfilter calibrate")
+	fmt.Println("      2) teach it your touchpad, about 5 minutes:   sudo tpfilter calibrate")
 	return nil
 }
 

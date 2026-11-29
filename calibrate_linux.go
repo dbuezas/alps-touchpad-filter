@@ -5,13 +5,13 @@ import (
 	"fmt"
 )
 
-// realPad is the touchpad, listened to through the tap and grabbed: while the calibration has it, it does not
-// move the pointer or click on the desktop.
+// realPad is the touchpad itself, grabbed: while the calibration has it, it does not move the pointer or
+// click on the desktop.
 type realPad struct {
 	d        *InputDevice
-	tap      *Tap
+	rng      [4]int
 	clickpad bool
-	ch       chan []TimedPacket
+	ch       chan []recEvent
 }
 
 func openPad(name string) (padSource, error) {
@@ -19,43 +19,35 @@ func openPad(name string) (padSource, error) {
 	if d == nil {
 		return nil, errors.New("no touchpad found (use --device NAME; see: libinput list-devices)")
 	}
-	tap, err := OpenTap(d)
-	if err == nil {
-		if err = d.Grab(true); err != nil {
-			tap.Close()
-		}
-	}
-	if err != nil {
+	ax, e1 := d.AbsInfo(ABS_X)
+	ay, e2 := d.AbsInfo(ABS_Y)
+	if err := errors.Join(e1, e2, d.Grab(true)); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("%s: %v", d.Name, err)
 	}
-	p := &realPad{d: d, tap: tap, clickpad: d.Props()[INPUT_PROP_BUTTONPAD], ch: make(chan []TimedPacket, 1024)}
+	p := &realPad{d: d, rng: [4]int{int(ax.Min), int(ax.Max), int(ay.Min), int(ay.Max)}, clickpad: d.Props()[INPUT_PROP_BUTTONPAD],
+		ch: make(chan []recEvent, 1024)}
 	go func() {
-		var f Framer
-		for bs := range tap.C {
-			var pk []TimedPacket
-			for _, b := range bs {
-				if q, ok := f.Add(b.T, b.B); ok {
-					pk = append(pk, TimedPacket{b.T, q})
-				}
+		for {
+			evs, err := d.ReadTimed()
+			if err != nil { // the pad is gone, or Close was called
+				close(p.ch)
+				return
 			}
-			if len(pk) > 0 {
-				select {
-				case p.ch <- pk:
-				default: // nobody is recording now; the recorder drops what came before a task anyway
-				}
+			select {
+			case p.ch <- evs:
+			default: // nobody is recording now; the recorder drops what came before a task anyway
 			}
 		}
-		close(p.ch)
 	}()
 	return p, nil
 }
 
-func (p *realPad) Name() string                  { return p.d.Name }
-func (p *realPad) ButtonPad() bool               { return p.clickpad }
-func (p *realPad) Batches() <-chan []TimedPacket { return p.ch }
+func (p *realPad) Name() string               { return p.d.Name }
+func (p *realPad) Range() [4]int              { return p.rng }
+func (p *realPad) ButtonPad() bool            { return p.clickpad }
+func (p *realPad) Batches() <-chan []recEvent { return p.ch }
 func (p *realPad) Close() {
-	p.tap.Close()
 	p.d.Grab(false)
 	p.d.Close()
 }

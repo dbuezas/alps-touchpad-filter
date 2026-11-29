@@ -132,6 +132,28 @@ func (d *InputDevice) Read() ([]Event, error) {
 	return evs, nil
 }
 
+// ReadTimed is Read with the kernel's time of each event (seconds, as in the recordings).
+func (d *InputDevice) ReadTimed() ([]recEvent, error) {
+	buf := make([]byte, evSize*64)
+	n, err := d.f.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	var evs []recEvent
+	half := (evSize - 8) / 2 // struct timeval: two numbers of 8 bytes, or of 4 on a 32-bit system
+	num := func(b []byte) float64 {
+		if half == 8 {
+			return float64(int64(binary.LittleEndian.Uint64(b)))
+		}
+		return float64(int32(binary.LittleEndian.Uint32(b)))
+	}
+	for o := 0; o+evSize <= n; o += evSize {
+		b := buf[o+evSize-8:]
+		t := num(buf[o:]) + num(buf[o+half:])/1e6
+		evs = append(evs, recEvent{t, Event{binary.LittleEndian.Uint16(b[0:]), binary.LittleEndian.Uint16(b[2:]), int32(binary.LittleEndian.Uint32(b[4:]))}})
+	}
+	return evs, nil
+}
 func (d *InputDevice) Close() { d.f.Close() }
 
 // IsTouchpad: a pad with absolute X/Y, pressure, BTN_TOUCH and BTN_TOOL_FINGER.

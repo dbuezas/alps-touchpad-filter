@@ -1,25 +1,24 @@
-// The calibration: record the pad's packets while the person does a few tasks, measure every number of the
-// filter from them (calibration.go), and refuse a result that makes no sense (R11). Run on the laptop, as
-// root, with the desktop open:
+// First-time calibration of the touchpad filter. Run on the laptop, as root, with the desktop open:
 //
-//	sudo tpfilter calibrate                    # all tasks, about 4 minutes
-//	sudo tpfilter calibrate --only two_diag    # do some tasks again
-//	sudo tpfilter calibrate --learn-only       # learn again from the recordings already made
+//	sudo tpfilter calibrate                    # all 10 tasks, about 5 minutes
+//	sudo tpfilter calibrate --only near,taps   # do some tasks again
+//	sudo tpfilter calibrate --train-only       # learn again from the recordings already made
 //	tpfilter calibrate --demo                  # try the screens with a fake pad; nothing is learned
 //
-// It shows each task full screen (a page in the browser, see calibrate_ui.go) and waits: press SPACE when you
-// have read it, the screen turns GREEN, and the recording starts when you touch the pad (R repeats the task
-// before, Esc stops). Each task is written to /var/lib/tpfilter/recordings as a recording with what is true
-// about it in its header; the filter is stopped meanwhile and the pad does not move the pointer.
+// It shows each task full screen (a page in the browser, see calibrate_ui.go) and waits: press SPACE when
+// you have read it, the screen turns GREEN, and the recording starts when you touch the pad (R repeats the
+// task before, Esc stops). It records the raw pad for each task into /var/lib/tpfilter/captures, learns the
+// model from all recordings found there (calibrate_train.go), writes /etc/tpfilter/calibration.json and
+// restarts the filter, which reads that file at start. Then it opens /var/lib/tpfilter/report.html: heatmaps
+// and curves of what it found (calibrate_report.go).
+// The filter is stopped while this runs, and the pad does not move the pointer: use the keyboard.
 package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"html"
 	"math"
 	"os"
 	"os/exec"
@@ -35,73 +34,79 @@ import (
 )
 
 const (
-	RecordingsDir = "/var/lib/tpfilter/recordings"
-	ReportPath    = "/var/lib/tpfilter/report.html"
+	CapturesDir = "/var/lib/tpfilter/captures"
+	ReportPath  = "/var/lib/tpfilter/report.html"
 )
 
-// Each task records one kind of use that the learning step needs (Learn in calibration.go).
+// Each task records one kind of use that the learning step needs.
 type calTask struct {
 	name       string
-	secs       int    // how long it records; a task with taps ends when they are all in
-	truth      string // what is true about the recording: "fingers=2 taps=10"
+	secs       int
 	big, small string // what to do, details
 }
 
-const tapHelp = "Quick, light taps, each one in a different place.\nTake your time: the screen counts your taps."
+// Tasks without a clock: they end by themselves after this many touches.
+var calCount = map[string]int{"two_taps_side": 6, "two_taps_diag": 6, "two_taps_diag2": 6}
+
+const tapHelp = "Quick, light taps with both fingers at once, each one in a different place.\nTake your time: the screen counts your taps."
+const countLimit = 120 // s: a task that counts touches gives up after this time
 
 var calTasks = []calTask{
-	{"one_move", 45, "fingers=1 taps=0", "ONE finger, as in everyday use: move over the WHOLE pad", "Slow and fast lines, out to all four edges and into all corners. Do not lift."},
-	{"near", 25, "near=1", "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
-		"Cardboard about 1 mm thick (like a cereal box), or a sheet of paper folded 3 times. Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."},
-	{"one_still", 20, "fingers=1 taps=0", "ONE finger: hold it still, then move a little", "Follow the screen. Do not lift."},
-	{"taps", 120, "fingers=1 taps=10", "ONE finger: tap 10 times", tapHelp},
-	{"two_side", 20, "fingers=2 taps=0", "TWO fingers SIDE BY SIDE: scroll up and down, then left and right", "Keep BOTH fingers on the pad. Lift them a few times."},
-	{"two_diag", 15, "fingers=2 taps=0", "TWO fingers DIAGONAL, the way your hand rests: scroll up and down", "Keep BOTH fingers on the pad."},
-	{"two_diag2", 15, "fingers=2 taps=0", "TWO fingers DIAGONAL, the OTHER way: scroll up and down", "Keep BOTH fingers on the pad."},
-	{"two_stack", 15, "fingers=2 taps=0", "TWO fingers ONE ABOVE THE OTHER: scroll up and down", "Keep BOTH fingers on the pad."},
-	{"two_still", 24, "fingers=2 taps=0", "TWO fingers: put them down and hold them COMPLETELY still", "Follow the screen. Each time a different way of holding them."},
-	{"two_taps_side", 120, "fingers=2 taps=10", "TWO fingers SIDE BY SIDE: tap 10 times", tapHelp},
-	{"two_taps_diag", 120, "fingers=2 taps=10", "TWO fingers DIAGONAL: tap 10 times", tapHelp},
+	{"one_normal", 45, "ONE finger, as in everyday use: move over the WHOLE pad", "Slow zigzag lines, out to all four edges and into all corners. Do not lift."},
+	{"one_light", 35, "ONE finger, VERY LIGHT touch: move over the WHOLE pad", "Barely touch it, with the fingertip only: as light as you would ever use the pad. All edges and corners. Do not lift."},
+	{"near", 35, "NEAR but not touching: slide ONE finger on thin cardboard that lies on the pad",
+		"Cardboard about 1 mm thick (like a cereal box), or one sheet of paper folded 3 times (8 layers). Lay it on the pad and slide your finger on it with NORMAL pressure, as if it were the pad. Cover the whole pad."},
+	{"one_strokes", 25, "ONE finger: short strokes", "Stroke, lift, put down again. Again and again, in different places."},
+	{"taps", 25, "ONE finger: tap each time the screen says TAP", "Light, normal taps. Each one in a different place: top, bottom, left, right, corners, middle."},
+	{"two_still", 27, "TWO fingers: put them down and hold COMPLETELY still, then lift. The screen counts for you.",
+		"Each time in a different place. Sometimes the fingers side by side, sometimes one above the other."},
+	{"two_slow", 30, "TWO fingers: scroll SLOWLY up and down, in different places", "Left side, middle, right side. Keep BOTH fingers on the pad the whole time."},
+	{"two_side", 20, "TWO fingers: scroll LEFT and RIGHT, slowly", "Keep BOTH fingers on the pad the whole time. Do NOT lift."},
+	{"two_fast", 24, "TWO fingers: one FAST swipe each time the screen says so", "Lift both fingers after each swipe."},
+	{"one_then_two", 24, "ONE finger keeps moving all the time. A SECOND finger comes and goes when the screen says so.", "The first finger never lifts and never stops."},
+	// The fingers of a real hand are seldom exactly side by side. On a pad like mine that changes everything
+	// (lower pressure than one finger, a finger count that flickers), so each way of holding them is its own
+	// task. The tap tasks have no clock: they wait, count the taps and end by themselves.
+	{"two_taps_side", countLimit, "TWO fingers SIDE BY SIDE: tap 6 times", tapHelp},
+	{"two_taps_diag", countLimit, "TWO fingers DIAGONAL, the way your hand rests: tap 6 times", tapHelp},
+	{"two_taps_diag2", countLimit, "TWO fingers DIAGONAL, the OTHER way: tap 6 times", tapHelp},
+	{"two_diag", 12, "TWO fingers DIAGONAL, the way your hand rests: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
+	{"two_diag2", 12, "TWO fingers DIAGONAL, the OTHER way: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
+	{"two_stack", 12, "TWO fingers ONE ABOVE THE OTHER: scroll up and down slowly", "Keep BOTH fingers on the pad the whole time."},
+	// only for a pad whose surface is the button: pressing it shakes the finger
+	{"click", 15, "ONE finger resting on the pad: press the pad down to click, once per second", "The finger tries to stay in one place."},
 }
 
-// taps: how many touches a task wants (from its truth); 0 = it has a clock.
-func (t calTask) taps() int {
-	for _, kv := range strings.Fields(t.truth) {
-		if v, ok := strings.CutPrefix(kv, "taps="); ok {
-			n, _ := strconv.Atoi(v)
-			return n
-		}
-	}
-	return 0
-}
-
-// Guided tasks: the screen says what to do right now and counts the seconds. The steps repeat until the task
-// is over.
+// Guided tasks: the screen says what to do right now and counts the seconds. The steps repeat until the
+// task is over. The text of each step is also written into the recording ("#phase <time> <text>"), so it
+// is known what the fingers were doing at each moment.
 type guideStep struct {
 	text string
 	secs float64
 }
 
 var calGuide = map[string][]guideStep{
-	"one_still": {{"HOLD STILL", 3}, {"MOVE a little, slowly", 2}},
-	"two_still": {{"SIDE BY SIDE. Hold still", 3}, {"LIFT", 1}, {"DIAGONAL. Hold still", 3}, {"LIFT", 1},
-		{"ONE ABOVE THE OTHER. Hold still", 3}, {"LIFT", 1}},
+	"taps": {{"TAP", 0.3}, {"", 0.5}},
+	"two_still": {{"PUT DOWN two fingers SIDE BY SIDE. Hold still", 3}, {"LIFT. Go to another place", 1.5},
+		{"PUT DOWN two fingers ONE ABOVE THE OTHER. Hold still", 3}, {"LIFT. Go to another place", 1.5}},
+	"two_fast": {{"SWIPE UP", 0.9}, {"lift", 0.6}, {"SWIPE DOWN", 0.9}, {"lift", 0.6},
+		{"SWIPE LEFT", 0.9}, {"lift", 0.6}, {"SWIPE RIGHT", 0.9}, {"lift", 0.6}},
+	"one_then_two": {{"ONE finger. Keep moving", 3}, {"ADD the second finger. Keep moving", 3}},
 }
 
-// Tasks that should reach every part of the pad: the screen shows a live map of the pad (grey = not visited
-// yet, yellow = a little, green = enough). It is a guide only.
-var calCover = map[string]bool{"one_move": true, "near": true, "two_side": true}
+// Tasks that should reach every part of the pad: the screen shows a live map of the pad, drawn over the
+// full range the pad reports (grey = not visited yet, yellow = a little, green = enough). It is a guide
+// only. Cells that no finger can reach stay grey.
+var calCover = map[string]bool{"one_normal": true, "one_light": true, "near": true, "taps": true, "two_still": true, "two_slow": true}
 
-const (
-	mapGX, mapGY = 10, 7 // cells across the pad in the live map
-	coverEnough  = 6     // reports in a cell until it turns green
-)
+const coverEnough = 6 // reports in a cell of the map until it turns green
 
 // padSource is the pad that is recorded: the real one (calibrate_linux.go) or a fake one (--demo).
 type padSource interface {
 	Name() string
+	Range() [4]int // x0, x1, y0, y1 as the pad reports it
 	ButtonPad() bool
-	Batches() <-chan []TimedPacket // what the pad sent; closed when the pad is gone
+	Batches() <-chan []recEvent // what the pad sent, with the time of each event; closed when the pad is gone
 	Close()
 }
 
@@ -109,31 +114,40 @@ var errStopped = errors.New("stopped")
 
 // recorder walks the person through the tasks and writes one recording for each.
 type recorder struct {
-	ui    *calUI
-	pad   padSource
-	dir   string
-	power string // "charger plugged in" or "on battery": the pad is worse on the charger
+	ui     *calUI
+	pad    padSource
+	capdir string
+	ac     string // "1" = the charger is plugged in; it goes into the first line of each recording
 
 	minTask   time.Duration // SPACE ends a task only after this time, so the key that started it cannot end it
 	stopPause time.Duration // how long the red STOP screen stays
 	donePause time.Duration // how long the last screen stays
 }
 
-func newRecorder(ui *calUI, pad padSource, dir, power string) *recorder {
-	return &recorder{ui: ui, pad: pad, dir: dir, power: power, minTask: 2 * time.Second, stopPause: 1500 * time.Millisecond, donePause: 2 * time.Second}
+func newRecorder(ui *calUI, pad padSource, capdir, ac string) *recorder {
+	return &recorder{ui: ui, pad: pad, capdir: capdir, ac: ac, minTask: 2 * time.Second, stopPause: 1500 * time.Millisecond, donePause: 2 * time.Second}
 }
 
 // run shows the first screen, then all tasks. errStopped = the person stopped it.
 func (r *recorder) run(steps []calTask) error {
+	if !r.pad.ButtonPad() {
+		var keep []calTask
+		for _, st := range steps {
+			if st.name != "click" {
+				keep = append(keep, st)
+			}
+		}
+		steps = keep
+	}
 	if len(steps) == 0 {
 		return errors.New("no task to record")
 	}
-	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+	if err := os.MkdirAll(r.capdir, 0o755); err != nil {
 		return err
 	}
 	r.ui.show(uiState{Big: fmt.Sprintf("Touchpad calibration: %d short tasks", len(steps)),
 		Small: "You need:\n- the charger plugged in (that is when the pad is at its worst)\n" +
-			"- thin cardboard, about 1 mm, like a cereal box. Or a sheet of paper folded 3 times.\n\n" +
+			"- a piece of thin cardboard, about 1 mm, like a cereal box. Or one sheet of paper folded 3 times.\n\n" +
 			"Use the pad as you do every day: same fingers, same pressure. Each task tells you if it wants something else.\n" +
 			"Each task waits for you. Nothing is recorded until you touch the pad.\n\nPress SPACE to begin.   Esc = stop."})
 	if r.ui.waitKey(-1) == "quit" {
@@ -142,6 +156,7 @@ func (r *recorder) run(steps []calTask) error {
 	for i := 0; i < len(steps); {
 		st := steps[i]
 		progress := fmt.Sprintf("Task %d of %d", i+1, len(steps))
+		// 1) the instruction stays on screen until the person is ready
 		hint := "Press SPACE when you have read this. The screen turns GREEN,\nand the recording starts when you touch the pad."
 		if i > 0 {
 			hint += "\n(R = do the task before this one again.  Esc = stop the calibration)"
@@ -163,20 +178,7 @@ func (r *recorder) run(steps []calTask) error {
 		if n < 0 { // R: this task again, from its instruction
 			continue
 		}
-		fmt.Printf("recorded %-14s %6d packets\n", st.name, n)
-		// R11: a recording that is not what was asked is done again now, not found out at the end
-		if rec, err := ReadRecording(filepath.Join(r.dir, st.name+".pk")); err != nil || check(rec, episodes(rec.Reports())) != nil {
-			why := "it could not be read"
-			if err == nil {
-				why = check(rec, episodes(rec.Reports())).Error()
-			}
-			fmt.Println("again:", why)
-			r.ui.show(uiState{Colour: "red", Progress: progress, Big: "Once more, please", Small: "This task did not work: " + why + "\n\nPress SPACE to do it again.   Esc = stop."})
-			if r.ui.waitKey(-1) == "quit" {
-				return errStopped
-			}
-			continue
-		}
+		fmt.Printf("recorded %-14s %6d events\n", st.name, n)
 		r.ui.show(uiState{Colour: "red", Progress: progress, Big: "STOP", Small: fmt.Sprintf("Task %d of %d is done. Take your hand off the pad.", i+1, len(steps))})
 		if !r.ui.pause(r.stopPause) {
 			return errStopped
@@ -188,9 +190,10 @@ func (r *recorder) run(steps []calTask) error {
 	return nil
 }
 
-// task records one task and returns the number of packets written, or -1 when the person asked to start it
-// again. The recording replaces the older one of this task only when the task was finished.
+// task records one task and returns the number of events written, or -1 when the person asked to start
+// it again. The recording replaces the older one of this task only when the task was finished.
 func (r *recorder) task(st calTask, progress string) (int, error) {
+	rng := r.pad.Range()
 	batches := r.pad.Batches()
 	for drained := false; !drained; { // drop what came in before the start
 		select {
@@ -200,16 +203,18 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 			drained = true
 		}
 	}
+	// the live map
 	cover := calCover[st.name]
 	cells := make([]int, mapGX*mapGY)
-	var last Report // the last report with a finger
+	px, py, pz, touching := 0, 0, 0, false
 	cov := func() *uiCover {
 		if !cover {
 			return nil
 		}
 		c := &uiCover{GX: mapGX, GY: mapGY, FX: -1, FY: -1}
-		if last.Z > 0 {
-			c.FX, c.FY = float64(last.X)/PadW, float64(last.Y)/PadH
+		if touching && pz > 0 {
+			c.FX = float64(px-rng[0]) / float64(maxI(1, rng[1]-rng[0]))
+			c.FY = float64(py-rng[2]) / float64(maxI(1, rng[3]-rng[2]))
 		}
 		b := make([]byte, len(cells))
 		for i, n := range cells {
@@ -225,16 +230,17 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 		c.Cells = string(b)
 		return c
 	}
-	count := st.taps()
+	// 2) the clock starts when the finger reaches the pad (for the "near" task: comes near it)
 	small := st.small + fmt.Sprintf("\n\nThe %d seconds start when you touch the pad.", st.secs)
-	switch {
-	case count > 0:
+	count := calCount[st.name]
+	if count > 0 {
 		small = st.small
-	case cover:
+	}
+	if cover {
 		small = st.small + "\nThe map shows where you have been. Grey = not visited yet. Visit every area you can reach.\nIt starts when you touch the pad. Press SPACE when you are done."
 	}
 	r.ui.show(uiState{Colour: "green", Progress: progress, Big: "GO:  " + st.big, Small: small, Cover: cov()})
-	var first []TimedPacket
+	var first []recEvent
 	for first == nil {
 		select {
 		case <-r.ui.stop:
@@ -250,7 +256,7 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 			first = b
 		}
 	}
-	tmp := filepath.Join(r.dir, st.name+".pk.tmp")
+	tmp := filepath.Join(r.capdir, st.name+".csv.tmp")
 	fh, err := os.Create(tmp)
 	if err != nil {
 		return 0, err
@@ -260,26 +266,43 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 		os.Remove(tmp) // it is gone already when the task was finished
 	}()
 	w := bufio.NewWriter(fh)
-	fmt.Fprintf(w, "# asked: %s. %s\n# truth: %s\n# recorded: %s, %s, by tpfilter calibrate %s\n",
-		st.big, strings.ReplaceAll(st.small, "\n", " "), st.truth, time.Now().Format("2006-01-02 15:04"), r.power, version)
-	n, t0 := 0, first[0].T
-	var tc touchCounter
+	fmt.Fprintf(w, "# step=%s ac=%s secs=%d range=%d,%d,%d,%d\n", st.name, r.ac, st.secs, rng[0], rng[1], rng[2], rng[3])
+	n := 0
+	touches, peak, lastUp := 0, 0, 0.0
 	var doneAt time.Time // when the last wanted touch ended
-	counted := func() {
-		if tc.touches == count && count > 0 && doneAt.IsZero() {
-			doneAt = time.Now()
-		}
-	}
-	write := func(pk []TimedPacket) {
-		for _, p := range pk {
-			fmt.Fprintf(w, "%.6f %x\n", p.T-t0, p.P[:])
+	write := func(evs []recEvent) {
+		for _, e := range evs {
+			fmt.Fprintf(w, "%.6f,%d,%d,%d\n", e.t, e.ev.Type, e.ev.Code, e.ev.Value)
 			n++
-			if rep, feels := tc.add(p); feels && rep.Z > 0 {
-				last = rep
-				cx, cy := min(rep.X*mapGX/(PadW+1), mapGX-1), min(rep.Y*mapGY/(PadH+1), mapGY-1)
+			v := int(e.ev.Value)
+			switch {
+			case e.ev.Type == EV_ABS && e.ev.Code == ABS_X:
+				px = v
+			case e.ev.Type == EV_ABS && e.ev.Code == ABS_Y:
+				py = v
+			case e.ev.Type == EV_ABS && e.ev.Code == ABS_PRESSURE:
+				pz = v
+				if v > peak {
+					peak = v
+				}
+			case e.ev.Type == EV_KEY && e.ev.Code == BTN_TOUCH:
+				// one touch = the pad said "touch", the pressure was real at some time, and it ended
+				if touching && v == 0 && peak >= 60 && e.t-lastUp > 0.15 {
+					touches++
+					lastUp = e.t
+					if touches == count {
+						doneAt = time.Now()
+					}
+				}
+				if v != 0 {
+					peak = 0
+				}
+				touching = v != 0
+			case e.ev.Type == EV_SYN && e.ev.Code == 0 && touching && pz > 0:
+				cy := clampI((py-rng[2])*mapGY/maxI(1, rng[3]-rng[2]+1), 0, mapGY-1)
+				cx := clampI((px-rng[0])*mapGX/maxI(1, rng[1]-rng[0]+1), 0, mapGX-1)
 				cells[cy*mapGX+cx]++
 			}
-			counted()
 		}
 	}
 	guide := calGuide[st.name]
@@ -287,32 +310,48 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 	for _, g := range guide {
 		cycle += g.secs
 	}
-	start := time.Now()
+	t0, phase := time.Now(), -1
 	write(first)
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 recording:
 	for {
-		el := time.Since(start).Seconds()
+		el := time.Since(t0).Seconds()
 		left := float64(st.secs) - el
 		if left <= 0 {
 			break
 		}
 		if !doneAt.IsZero() && time.Since(doneAt) > 500*time.Millisecond {
-			break // all touches are in, and half a second more
+			break // all touches are in (and half a second more, for what the pad sends after a lift)
 		}
 		keys := fmt.Sprintf("\n%d seconds left.   SPACE = I am done.   R = start this task again.", int(left+1))
-		switch {
-		case guide != nil:
+		if guide != nil {
+			// which step of the cycle are we in, and how long is left of it
 			e, k := math.Mod(el, cycle), 0
 			for k < len(guide)-1 && e >= guide[k].secs {
 				e -= guide[k].secs
 				k++
 			}
-			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%s   %d", guide[k].text, int(guide[k].secs-e+1)), Small: st.big + "\n" + st.small + keys, Cover: cov()})
-		case count > 0:
-			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%d of %d", tc.touches, count), Small: st.big + "\n" + st.small + "\n\nR = start this task again.", Cover: cov()})
-		default:
+			text, colour := guide[k].text, "green"
+			if k != phase {
+				phase = k
+				name := text
+				if name == "" {
+					name = "-"
+				}
+				fmt.Fprintf(w, "#phase %.6f %s\n", float64(time.Now().UnixNano())/1e9, name)
+			}
+			if text == "" {
+				colour = ""
+			}
+			if guide[k].secs >= 2 {
+				text += fmt.Sprintf("   %d", int(guide[k].secs-e+1))
+			}
+			r.ui.show(uiState{Colour: colour, Progress: progress, Big: text, Small: st.big + "\n" + st.small + keys, Cover: cov()})
+		} else if count > 0 {
+			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%d of %d", touches, count),
+				Small: st.big + "\n" + st.small + "\n\nR = start this task again.", Cover: cov()})
+		} else {
 			r.ui.show(uiState{Colour: "green", Progress: progress, Big: "RECORDING:  " + st.big, Small: st.small + keys, Cover: cov()})
 		}
 		select {
@@ -322,7 +361,7 @@ recording:
 			if k == "redo" {
 				return -1, nil
 			}
-			if k == "go" && time.Since(start) > r.minTask {
+			if k == "go" && time.Since(t0) > r.minTask {
 				break recording
 			}
 		case b, ok := <-batches:
@@ -331,10 +370,6 @@ recording:
 			}
 			write(b)
 		case <-tick.C:
-			if tc.quiet(time.Now()) {
-				last = Report{}
-			}
-			counted()
 		}
 	}
 	if err := w.Flush(); err != nil {
@@ -343,53 +378,7 @@ recording:
 	if err := fh.Close(); err != nil {
 		return 0, err
 	}
-	return n, os.Rename(tmp, filepath.Join(r.dir, st.name+".pk"))
-}
-
-// touchCounter counts touches as the learning step does (episodes): a touch ends when the pad felt nothing for
-// 0.06 s, and it counts when its pressure was real at some time. (Counting every report without pressure as
-// the end of a touch counted 10 taps where there were 7, and the learning step then refused the calibration.)
-type touchCounter struct {
-	touches  int
-	touching bool
-	peak     int
-	seen     float64   // the pad's time of the last packet that felt something
-	seenAt   time.Time // ... and when it came
-}
-
-func (c *touchCounter) end() {
-	if c.touching && c.peak >= 60 {
-		c.touches++
-	}
-	c.touching, c.peak = false, 0
-}
-
-// add takes a packet; for a position packet it gives its report, and if the pad felt something.
-func (c *touchCounter) add(p TimedPacket) (rep Report, feels bool) {
-	if c.touching && p.T-c.seen > 0.06 {
-		c.end()
-	}
-	if p.P.isPicture() {
-		cols := int(p.P[4]&0x7e)<<8 | int(p.P[1]&0x7f)<<2 | int(p.P[0]&0x30)>>4
-		rows := int(p.P[3]&0x70)<<4 | int(p.P[2]&0x7f)<<1 | int(p.P[4]&1)
-		feels = cols != 0 && rows != 0
-	} else {
-		rep = p.P.position()
-		feels = rep.Z > 0
-	}
-	if feels {
-		c.touching, c.seen, c.seenAt, c.peak = true, p.T, time.Now(), max(c.peak, rep.Z)
-	}
-	return rep, feels
-}
-
-// quiet ends a touch when no packet came for 0.06 s (after a lift the pad goes silent); true when one ended.
-func (c *touchCounter) quiet(now time.Time) bool {
-	if c.touching && now.Sub(c.seenAt) > 60*time.Millisecond {
-		c.end()
-		return true
-	}
-	return false
+	return n, os.Rename(tmp, filepath.Join(r.capdir, st.name+".csv"))
 }
 
 // pickTasks: all tasks, or only the ones named in `only` (separated by commas).
@@ -529,9 +518,9 @@ func (b *browser) close() {
 
 func systemctl(args ...string) error { return exec.Command("systemctl", args...).Run() }
 
-// recordSession stops the filter, takes the pad and runs the tasks on the desktop user's screen. The caller
-// starts the filter again.
-func recordSession(steps []calTask, dir string, u *user.User, device string) error {
+// recordSession stops the filter, takes the pad and runs the tasks on the desktop user's screen. The
+// caller starts the filter again.
+func recordSession(steps []calTask, capdir string, u *user.User, device string) error {
 	ui, err := newCalUI()
 	if err != nil {
 		return err
@@ -555,21 +544,24 @@ func recordSession(steps []calTask, dir string, u *user.User, device string) err
 	}
 	defer pad.Close() // the pad belonged to the calibration: it did not move the pointer or click on the desktop
 	fmt.Println("touchpad:", pad.Name())
-	power := "on battery"
-	if b, err := os.ReadFile("/sys/class/power_supply/AC/online"); err == nil && strings.TrimSpace(string(b)) == "1" {
-		power = "charger plugged in"
+	ac := "?"
+	if b, err := os.ReadFile("/sys/class/power_supply/AC/online"); err == nil {
+		ac = strings.TrimSpace(string(b))
 	}
-	return newRecorder(ui, pad, dir, power).run(steps)
+	return newRecorder(ui, pad, capdir, ac).run(steps)
 }
 
-// calibrateDemo runs the same screens with a fake pad, on any OS, without touching the filter. Nothing is
-// learned from it.
-func calibrateDemo(steps []calTask) error {
-	dir, err := os.MkdirTemp("", "tpfilter-demo-")
-	if err != nil {
-		return err
+// calibrateDemo runs the same screens with a fake pad, on any OS, without touching the filter: to see or
+// test the page. Nothing is learned from it.
+func calibrateDemo(steps []calTask, capdir string) error {
+	if capdir == "" {
+		dir, err := os.MkdirTemp("", "tpfilter-demo-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		capdir = dir
 	}
-	defer os.RemoveAll(dir)
 	ui, err := newCalUI()
 	if err != nil {
 		return err
@@ -585,7 +577,7 @@ func calibrateDemo(steps []calTask) error {
 	fmt.Println("demo with a fake pad (nothing is learned). Open this page:", ui.URL)
 	pad := newFakePad()
 	defer pad.Close()
-	err = newRecorder(ui, pad, dir, "demo").run(steps)
+	err = newRecorder(ui, pad, capdir, "?").run(steps)
 	if err == errStopped {
 		fmt.Println("stopped")
 		return nil
@@ -596,62 +588,15 @@ func calibrateDemo(steps []calTask) error {
 	return err
 }
 
-// learnFrom reads the recordings in dir and measures the numbers, starting from prev.
-func learnFrom(dir string, prev Cal) (Cal, []string, []*Recording, error) {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.pk"))
-	var recs []*Recording
-	for _, f := range files {
-		rec, err := ReadRecording(f)
-		if err != nil {
-			return prev, nil, nil, err
-		}
-		recs = append(recs, rec)
-	}
-	if len(recs) == 0 {
-		return prev, nil, nil, fmt.Errorf("no recordings in %s", dir)
-	}
-	cal, notes, err := Learn(prev, recs)
-	return cal, notes, recs, err
-}
-
-// writeReport writes a page with the learned numbers and what the filter does with them on each recording.
-func writeReport(path string, cal Cal, notes []string, recs []*Recording) error {
-	var b strings.Builder
-	b.WriteString(`<!doctype html><html><head><meta charset="utf-8"><title>Touchpad calibration</title><style>
-body{font:15px/1.5 system-ui,sans-serif;margin:24px;max-width:1000px}td,th{padding:3px 10px;text-align:right}
-td:first-child,th:first-child{text-align:left}table{border-collapse:collapse}tr:nth-child(even){background:#8881}
-pre{background:#8881;padding:10px}</style></head><body>
-<h1>Touchpad calibration</h1><p>` + time.Now().Format("2006-01-02 15:04") + `. What the filter does with the new numbers on the recordings they were learned from.</p>
-<table><tr><th>Recording</th><th>Truth</th><th>Touches</th><th>With two fingers</th><th>Glitches, pad &rarr; filter</th><th>Moves while still, pad &rarr; filter</th></tr>
-`)
-	sort.Slice(recs, func(i, j int) bool { return recs[i].Name < recs[j].Name })
-	for _, rec := range recs {
-		o := play(rec, cal)
-		fmt.Fprintf(&b, "<tr><td>%s</td><td>%d finger(s), %d taps</td><td>%d</td><td>%d</td><td>%d &rarr; %d</td><td>%.2f &rarr; %.2f</td></tr>\n",
-			html.EscapeString(rec.Name), rec.Truth["fingers"], rec.Truth["taps"], o.touches, o.twoTouches, o.rawGlitches, o.glitches, o.rawTremble, o.tremble)
-	}
-	b.WriteString("</table>\n")
-	if len(notes) > 0 {
-		b.WriteString("<h2>Notes</h2><ul>")
-		for _, n := range notes {
-			b.WriteString("<li>" + html.EscapeString(n) + "</li>")
-		}
-		b.WriteString("</ul>\n")
-	}
-	js, _ := json.MarshalIndent(cal, "", " ")
-	b.WriteString("<h2>The numbers</h2><pre>" + html.EscapeString(string(js)) + "</pre></body></html>\n")
-	return os.WriteFile(path, []byte(b.String()), 0o644)
-}
-
 func calibrateCommand(args []string) error {
 	fs := flag.NewFlagSet("tpfilter calibrate", flag.ContinueOnError)
-	only := fs.String("only", "", "only these tasks, by name and separated by commas (for example: two_diag,two_stack)")
-	dir := fs.String("dir", RecordingsDir, "the folder with the recordings")
-	out := fs.String("out", OwnCal, "the calibration file to write")
+	only := fs.String("only", "", "only these tasks, by name and separated by commas (for example: near,two_side)")
+	dir := fs.String("dir", CapturesDir, "the folder with the recordings")
+	out := fs.String("out", OwnCalibration, "the calibration file to write")
 	rep := fs.String("report", ReportPath, "the report page to write")
 	userName := fs.String("user", "", "the desktop user (default: the one who ran sudo)")
 	device := fs.String("device", "", "name of the touchpad (default: the first touchpad found)")
-	learnOnly := fs.Bool("learn-only", false, "do not record: learn again from the recordings already made")
+	trainOnly := fs.Bool("train-only", false, "do not record: learn again from the recordings already made")
 	noOpen := fs.Bool("no-open", false, "do not open the report in the browser")
 	demo := fs.Bool("demo", false, "show the tasks with a fake pad; works without a touchpad and learns nothing")
 	if err := fs.Parse(args); err != nil {
@@ -668,11 +613,17 @@ func calibrateCommand(args []string) error {
 		return err
 	}
 	if *demo {
-		return calibrateDemo(steps)
+		capdir := ""
+		if *dir != CapturesDir {
+			capdir = *dir
+		}
+		return calibrateDemo(steps, capdir)
 	}
-	active := *out == OwnCal // the running filter reads this file: it must start again
+	// The filter is restarted when it was stopped for the recording, and when its own calibration file
+	// changed. A calibration written somewhere else (--out) is not what the running filter uses.
+	active := *out == OwnCalibration
 	restarted := false
-	if !*learnOnly {
+	if !*trainOnly {
 		if os.Geteuid() != 0 {
 			return errors.New("run this as root (sudo)")
 		}
@@ -692,38 +643,39 @@ func calibrateCommand(args []string) error {
 			return err
 		}
 	}
-	prev, _, err := LoadCal()
+	cal, err := trainCalibration(*dir)
 	if err != nil {
 		return err
 	}
-	cal, notes, recs, err := learnFrom(*dir, prev)
-	if err != nil {
-		return fmt.Errorf("%v\nNothing was saved: the old calibration stays", err)
-	}
-	for _, n := range notes {
-		fmt.Println("note:", n)
-	}
-	if err := SaveCal(cal, *out); err != nil {
+	if err := writeCalibration(cal, *out); err != nil {
 		return err
 	}
 	fmt.Println("wrote", *out)
-	if err := writeReport(*rep, cal, notes, recs); err != nil {
+	// a page that shows what was found: heatmaps of the pad, curves, the model at work
+	if err := writeReport(*dir, cal, active, *rep); err != nil {
 		return err
 	}
 	fmt.Println("wrote", *rep)
 	ok := true
-	if active || !*learnOnly {
+	if active || !*trainOnly {
+		// the new calibration is used from now on: restart the filter, check that it runs, and say so
 		systemctl("restart", "tpfilter")
 		restarted = true
 		time.Sleep(2 * time.Second)
-		if ok = systemctl("is-active", "--quiet", "tpfilter") == nil; !ok {
+		ok = systemctl("is-active", "--quiet", "tpfilter") == nil
+		switch {
+		case !ok:
 			fmt.Println("the filter did NOT start: journalctl -u tpfilter -n 20")
+		case active:
+			fmt.Println("the filter is running with the new calibration")
+		default:
+			fmt.Println("the filter is running again, with the calibration it had (the new one is in", *out+")")
 		}
 	}
 	if *noOpen {
 		return nil
 	}
-	if os.Geteuid() != 0 { // not root (possible with --learn-only): this is the desktop user already
+	if os.Geteuid() != 0 { // not root (possible with --train-only): this is the desktop user already
 		if cmd := exec.Command("xdg-open", *rep); cmd.Start() == nil {
 			go cmd.Wait()
 		}
