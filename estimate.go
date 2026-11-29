@@ -38,6 +38,7 @@ type contact struct {
 
 type Estimator struct {
 	cal      Cal
+	ev       int       // what the last report's picture said about a second finger
 	sum      float64   // evidence for a second finger, 1 = enough
 	lastTwo  float64   // last report where the evidence was enough
 	contacts []contact // the ones the virtual pad has not finished showing; the last one can be open
@@ -81,6 +82,7 @@ func (c *Cal) evidence(r Report) (ev int, seen bool) {
 // Step takes one report of the pad.
 func (e *Estimator) Step(r Report) {
 	ev, seen := e.cal.evidence(r)
+	e.ev = ev
 	var c *contact
 	if n := len(e.contacts); n > 0 {
 		c = &e.contacts[n-1]
@@ -127,6 +129,25 @@ func (e *Estimator) Step(r Report) {
 	if r.Z > 0 { // with pressure 0 the pad gives no position, or an old one
 		c.motion.step(r, c.two)
 	}
+}
+
+// Look is what the estimator made of the last report, for the lab page.
+type Look struct {
+	Contact  bool      `json:"contact"`
+	Two      bool      `json:"two"`
+	Evidence int       `json:"ev"`     // 0 none, 1 weak, 2 strong
+	Sum      float64   `json:"sum"`    // 1 = enough for two fingers
+	Did      [2]string `json:"did"`    // per axis: followed, jump, between
+	Weight   float64   `json:"weight"` // 1 = the position counted in full
+}
+
+func (e *Estimator) Look() Look {
+	l := Look{Evidence: e.ev, Sum: e.sum}
+	if n := len(e.contacts); n > 0 && e.contacts[n-1].open {
+		c := &e.contacts[n-1]
+		l.Contact, l.Two, l.Did, l.Weight = true, c.two, c.motion.did, c.motion.weight
+	}
+	return l
 }
 
 // Busy says if the virtual pad has something to show now or soon: then At wants a call every 10 ms.

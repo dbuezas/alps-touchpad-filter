@@ -44,17 +44,18 @@ func (a *axis) predict(dt, accel float64) {
 // update takes the pad's position z with its noise. A step far outside what the filter expects is the exact
 // position going over to the other finger, or a ghost: the filter does not follow it, the output goes on
 // from where it was.
-func (a *axis) update(z, noise, jump float64) {
+func (a *axis) update(z, noise, jump float64) (followed bool) {
 	innov := z + a.off - a.x
 	s := a.pxx + noise*noise
 	if innov*innov > jump*jump*s {
 		a.off -= innov
-		return
+		return false
 	}
 	kx, kv := a.pxx/s, a.pxv/s
 	a.x += kx * innov
 	a.v += kv * innov
 	a.pxx, a.pxv, a.pvv = a.pxx-kx*a.pxx, a.pxv-kx*a.pxv, a.pvv-kv*a.pxv
+	return true
 }
 
 // motion follows one contact.
@@ -67,6 +68,8 @@ type motion struct {
 	moving  bool
 	two     bool
 	out     [2]float64 // what at gave last with two fingers: it moves only when the position leaves it by more than Still
+	did     [2]string  // what the last report's position did, per axis: followed, jump (too far to be the finger), between (two blobs)
+	weight  float64    // how many times less than normal the last position counted, because the pressure changed
 }
 
 // step takes one report with a position.
@@ -96,16 +99,21 @@ func (m *motion) step(r Report, two bool) {
 	// While the pressure changes fast, a finger lands or lifts, and the position moves without the finger
 	// moving (R5): such a position counts less, by how unusual the change of the pressure is.
 	dz := float64(r.Z-m.z) / press
-	noise *= math.Sqrt(1 + dz*dz*dz*dz)
+	m.weight = math.Sqrt(1 + dz*dz*dz*dz)
+	noise *= m.weight
 	bits := [2]int{r.ColBits, r.RowBits}
 	for i := range m.ax {
 		m.ax[i].predict(r.T-m.t, accel)
 		// With a picture, the exact position is a finger's only when it sits on a blob of that axis (R6).
 		// Between two blobs it is on its way from one finger to the other.
 		if !r.Pic || m.onBlob(i, pos[i], bits[i]) {
-			m.ax[i].update(pos[i], noise, m.cal.Jump)
+			m.did[i] = "jump"
+			if m.ax[i].update(pos[i], noise, m.cal.Jump) {
+				m.did[i] = "followed"
+			}
 		} else {
 			m.ax[i].off = m.ax[i].x - pos[i] // when it is back on a finger, the output goes on from here
+			m.did[i] = "between"
 		}
 	}
 	m.t, m.z = r.T, r.Z

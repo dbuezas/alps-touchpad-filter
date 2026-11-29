@@ -52,13 +52,17 @@ func (p *virtualPad) show(s State, buttons [3]bool) {
 	}
 }
 
-func runRaw() error {
+func runRaw(withLab bool) error {
 	log.SetFlags(0)
 	cal, err := DefaultCal()
 	if err != nil {
 		return err
 	}
 	log.Printf("tpfilter %s, from the pad's raw bytes", version)
+	var lab *Lab // nil: no lab page
+	if withLab {
+		lab = StartLab()
+	}
 	said := ""
 	for {
 		d := FindPad("")
@@ -66,7 +70,7 @@ func runRaw() error {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		err := runRawPad(d, cal)
+		err := runRawPad(d, cal, lab)
 		d.Close()
 		if errors.Is(err, errDeaf) {
 			return err // the kernel's pad drives the desktop now; trying again would only cost touches
@@ -84,7 +88,7 @@ var errDeaf = errors.New("the pad is touched but no bytes come: the touchpad is 
 // DeafTime: the kernel says "touch" this long and the tap gave nothing: the tap does not work.
 const DeafTime = 0.3
 
-func runRawPad(src *InputDevice, cal Cal) error {
+func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 	ax, e1 := src.AbsInfo(ABS_X)
 	ay, e2 := src.AbsInfo(ABS_Y)
 	if err := errors.Join(e1, e2); err != nil {
@@ -143,6 +147,9 @@ func runRawPad(src *InputDevice, cal Cal) error {
 		for _, r := range rs {
 			buttons = [3]bool{r.Left, r.Right, r.Middle}
 			est.Step(r)
+			if lab != nil {
+				lab.Show(r, est.Look(), est.At(r.T))
+			}
 			reports++
 		}
 	}
@@ -184,6 +191,7 @@ func runRawPad(src *InputDevice, cal Cal) error {
 			heard = now
 			for _, b := range bs {
 				if p, ok := framer.Add(b.T+shift, b.B); ok {
+					lab.Packet(TimedPacket{b.T + shift, p})
 					step(asm.Add(b.T+shift, p))
 				}
 			}

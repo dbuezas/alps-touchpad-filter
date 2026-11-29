@@ -121,7 +121,7 @@ func main() {
 			}
 		}
 	case "run2": // the new filter, from the pad's raw bytes; it takes the place of "run" when it is ready
-		err = runRaw()
+		err = runRaw(len(os.Args) > 2 && os.Args[2] == "--lab")
 	case "calibrate":
 		err = calibrateCommand(os.Args[2:])
 	case "version":
