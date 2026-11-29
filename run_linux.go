@@ -200,6 +200,12 @@ func runPad(src *InputDevice, cal Cal, mode *string, ctl <-chan string, lab *Lab
 		return err // also right after a wake-up, while the kernel still sets the pad up: the caller tries again
 	}
 	defer tap.Close()
+	// The virtual pad is larger than the real one, so a glide never hits its edge. Its resolution must then be
+	// given: without one, libinput takes any pad to be about 69 x 50 mm, and the pointer was 7 times slower.
+	// A pad that has none gets the one libinput gives the real pad.
+	if ax.Resolution == 0 || ay.Resolution == 0 {
+		ax.Resolution, ay.Resolution = PadW/69, PadH/50
+	}
 	u, err := NewUInput(src.Name+Suffix, src.ID.Bustype, src.ID.Vendor, src.ID.Product, src.ID.Version,
 		[]uint16{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_TOUCH, BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP},
 		[]AbsAxis{{ABS_X, AbsInfo{Min: -OutPad, Max: PadW + OutPad, Resolution: ax.Resolution}}, {ABS_Y, AbsInfo{Min: -OutPad, Max: PadH + OutPad, Resolution: ay.Resolution}}},
