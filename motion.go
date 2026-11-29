@@ -6,15 +6,11 @@ import "math"
 
 // MotionCal: the numbers of the Kalman filter. The calibration measures them.
 type MotionCal struct {
-	Noise1 float64 `json:"noise1"` // noise of the exact position with one finger, in units
-	Noise2 float64 `json:"noise2"` // the same with two fingers
-	// How fast a finger changes its speed, in units per second squared: Rest for a finger that is still, and
-	// Rest + Gain * speed for one that moves. A finger at rest changes nothing, so its position can be smoothed
-	// hard; a fast finger must be followed at once.
-	Rest1  float64    `json:"rest1"` // one finger
-	Gain1  float64    `json:"gain1"`
-	Rest2  float64    `json:"rest2"` // two fingers
-	Gain2  float64    `json:"gain2"`
+	Noise1 float64    `json:"noise1"` // noise of the exact position with one finger, in units
+	Noise2 float64    `json:"noise2"` // the same with two fingers
+	Accel1 float64    `json:"accel1"` // how fast one finger changes its speed, in units per second squared (measured, not chosen)
+	Accel2 float64    `json:"accel2"` // the same for two fingers
+	Still  float64    `json:"still"`  // how far the position wanders while two fingers do not move
 	Press1 float64    `json:"press1"` // change of the pressure from one report to the next while one finger rests
 	Press2 float64    `json:"press2"` // the same with two fingers: their pressure is much less steady
 	Jump   float64    `json:"jump"`   // a step this many times larger than expected is not the finger moving
@@ -69,14 +65,16 @@ type motion struct {
 	z       int     // pressure of the last report
 	lag     float64
 	moving  bool
+	two     bool
+	out     [2]float64 // what at gave last with two fingers: it moves only when the position leaves it by more than Still
 }
 
 // step takes one report with a position.
 func (m *motion) step(r Report, two bool) {
 	pos := [2]float64{float64(r.X), float64(r.Y)}
-	noise, press, rest, gain := m.cal.Noise1, m.cal.Press1, m.cal.Rest1, m.cal.Gain1
+	noise, press, accel := m.cal.Noise1, m.cal.Press1, m.cal.Accel1
 	if two {
-		noise, press, rest, gain = m.cal.Noise2, m.cal.Press2, m.cal.Rest2, m.cal.Gain2
+		noise, press, accel = m.cal.Noise2, m.cal.Press2, m.cal.Accel2
 	}
 	if !m.moving {
 		for i := range m.ax {
@@ -89,12 +87,16 @@ func (m *motion) step(r Report, two bool) {
 	if two {
 		m.lag = m.cal.Lag2
 	}
+	if two != m.two {
+		m.two = false
+		m.out[0], m.out[1] = m.at(r.T) // the count changed: the output goes on from where it is
+		m.two = two
+	}
 	m.was, m.wasT = m.ax, m.t
 	// While the pressure changes fast, a finger lands or lifts, and the position moves without the finger
 	// moving (R5): such a position counts less, by how unusual the change of the pressure is.
 	dz := float64(r.Z-m.z) / press
 	noise *= math.Sqrt(1 + dz*dz*dz*dz)
-	accel := rest + gain*math.Hypot(m.ax[0].v, m.ax[1].v)
 	bits := [2]int{r.ColBits, r.RowBits}
 	for i := range m.ax {
 		m.ax[i].predict(r.T-m.t, accel)
@@ -119,9 +121,13 @@ func (m *motion) onBlob(i int, pos float64, bits int) bool {
 	return false
 }
 
-// at gives the position for the time now (R10). The output runs a little behind the pad, so most of the
-// time it is a point between the last two reports: on the curve that has the filter's position and speed at
-// both. Past the last report it goes on with the last speed.
+// at gives the position for the time now. The output runs a little behind the pad, so most of the time it is
+// a point between the last two reports: on the curve that has the filter's position and speed at both (R10).
+// Past the last report it goes on with the last speed.
+//
+// With two fingers, still is still (R13): the pad's position wanders while the fingers do not move, and the
+// desktop would scroll with it. So the output stays where it is until the position is more than Still away,
+// and then follows at that distance.
 func (m *motion) at(now float64) (x, y float64) {
 	t := now - m.lag
 	var p [2]float64
@@ -132,6 +138,10 @@ func (m *motion) at(now float64) (x, y float64) {
 			p[i] = (2*u*u*u-3*u*u+1)*a.x + (u*u*u-2*u*u+u)*h*a.v + (-2*u*u*u+3*u*u)*b.x + (u*u*u-u*u)*h*b.v
 		} else {
 			p[i] = b.x + b.v*(t-m.t)
+		}
+		if m.two {
+			m.out[i] = min(max(m.out[i], p[i]-m.cal.Still), p[i]+m.cal.Still)
+			p[i] = m.out[i]
 		}
 	}
 	return p[0], p[1]

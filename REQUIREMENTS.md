@@ -18,6 +18,8 @@ the code names the requirements it serves; a stage that serves none does not bel
 | R10 | Pointer and scroll are smooth. The filter adds points between the pad's reports to raise the rate, computed by a Kalman filter or an equal method, with numbers from the calibration. The pad's own points can be thrown away, delayed or smoothed when they are jitter or a ghost. |
 | R11 | The calibration never gives a nonsense result, also when the pad changes a little or a task is done wrong. |
 | R12 | The code is clean and efficient, with no unused code and no patches on patches. |
+| R13 | Still is still: while two fingers do not move, the output does not move, so the desktop does not scroll. |
+| R14 | With one finger the output is the pad's position: at most one report behind, and not smoothed (the pad's noise is under 0.1 mm there). |
 
 The requirements are met as well as the pad's data allows, not in full on every recording. The misses of today
 are limits in the test (`limits` in `requirements_test.go`), so the test fails when one gets worse.
@@ -37,24 +39,27 @@ what belongs to it) goes when the new program has all of that.
 
 With the learned numbers:
 
-| Recording | Truth | R1 touches | R2 "one, then two" | R3 with two | R4 taps | R6 glitches, pad -> out | R10 lag | R10 roughness, pad -> out |
+| Recording | Truth | R1 touches | R2 "one, then two" | R3 with two | R4 taps | R6 glitches, pad -> out | R10 lag | Roughness, pad -> out |
 |---|---|---|---|---|---|---|---|---|
-| `diag` | 2 two-finger touches | 2 | 1 | | | 7 -> 0 | 29 ms | 9.0 -> 6.0 |
-| `side` | two-finger scroll, some lifts | 7 | 2 | | | 11 -> 0 | 34 ms | 8.6 -> 5.6 |
-| `stack` | two-finger scroll, some lifts | 22 | 2 | | | 48 -> 0 | 23 ms | 23.9 -> 7.8 |
-| `hscroll` | 15 two-finger swipes | 15 | 2 | | | 9 -> 0 | 26 ms | 16.1 -> 7.1 |
-| `tremble45` | scroll at 45 degrees, fingers still in between | 4 | 0 | | | 3 -> 0 | 6 ms | 6.9 -> 2.4 |
-| `ghosts_two` | 1 two-finger touch | 1 | 1 | | | 0 -> 0 | 37 ms | 2.6 -> 2.2 |
-| `one` | one finger | 13 | | 0 | | 0 -> 2 | 14 ms | 7.3 -> 7.8 |
-| `ghosts_one` | one finger, with ghosts | 1 | | 0 | | 0 -> 0 | 9 ms | 5.3 -> 4.8 |
+| `diag` | 2 two-finger touches | 2 | 1 | | | 7 -> 1 | 27 ms | 9.0 -> 8.9 |
+| `side` | two-finger scroll, some lifts | 7 | 2 | | | 11 -> 2 | 36 ms | 8.6 -> 6.7 |
+| `stack` | two-finger scroll, some lifts | 22 | 2 | | | 48 -> 11 | 27 ms | 23.9 -> 18.1 |
+| `hscroll` | 15 two-finger swipes | 15 | 2 | | | 9 -> 0 | 23 ms | 16.1 -> 9.0 |
+| `tremble45` | scroll at 45 degrees, fingers still in between | 4 | 0 | | | 3 -> 0 | 14 ms | 6.9 -> 2.9 |
+| `ghosts_two` | 1 two-finger touch | 1 | 1 | | | 0 -> 0 | 32 ms | 2.6 -> 3.0 |
+| `one` | one finger | 13 | | 0 | | 0 -> 2 | 10 ms | 7.3 -> 7.6 |
+| `ghosts_one` | one finger, with ghosts | 1 | | 0 | | 0 -> 0 | 10 ms | 5.3 -> 6.1 |
 | `taps_diag` | 20 two-finger taps | 20 | 0 | | 19 of 20 | | | |
 | `taps_side_two` | 10 two-finger taps | 10 | 0 | | 8 of 10 | | | |
 | `taps_side_one` | 10 one-finger taps | 10 | | 0 | 10 of 10 | | | |
 
 A glitch is a step of 10 ms that differs from the step before by more than 60 units. Roughness is the mean
-change of the step per 10 ms. While the fingers are still at 45 degrees (`tremble45`) the position moves
-3.65 units per 10 ms on the pad and 1.42 in the output. Inside a tap the position moves 26 units (median,
-one finger; 40 at most), 15 with two fingers side by side.
+change of the step per 10 ms. R13: while the fingers are still at 45 degrees (`tremble45`) the position moves
+3.65 units per 10 ms on the pad and 0.16 in the output.
+
+The position filter has no chosen numbers: the noise of the position and how fast a finger changes its speed
+are measured from the recordings. A first version chose the smoothing that trembled least; that made the
+pointer feel like rubber with one finger and still trembled with two (tried on the laptop), so it is gone.
 
 Open:
 
@@ -64,6 +69,7 @@ Open:
 - R4 against R3: one finger once made a blob 6 rows wide, so one blob counts as two fingers only above that:
   1 diagonal tap is lost. In 2 side taps the second finger is one electrode wide for the whole tap, which is
   what a ghost looks like.
-- R6, R10: with one finger the output is not smoother than the pad (its noise is under 2 units there), and
-  makes 2 glitches the pad does not have.
+- R6: with one finger the output makes 2 glitches the pad does not have.
+- R13 costs: a slow scroll starts after the fingers moved 19 units (under 1 mm), and loses twice that when it
+  turns around.
 - R5 has no test of its own yet (only the move inside a tap).

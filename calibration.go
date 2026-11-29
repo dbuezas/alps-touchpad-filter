@@ -58,16 +58,16 @@ func widest(bits int) (w int) {
 	return
 }
 
-// stillNoise: how far the position is from its mean while the fingers do not move (it stays within Still for
-// 20 reports). 0 when the recordings have no such time.
-func stillNoise(eps [][]Report) float64 {
-	var sum, n float64
+// stillWander: how far the position goes from its mean while the fingers do not move (it stays within Still for
+// 20 reports): the distance that 99 of 100 reports stay within. 0 when the recordings have no such time.
+func stillWander(eps [][]Report) float64 {
+	var dev []float64
 	for _, e := range eps {
 		for k := 0; k+20 <= len(e); k += 10 {
 			w := e[k : k+20]
-			var lo, hi, mean [2]float64
-			lo = [2]float64{math.Inf(1), math.Inf(1)}
-			hi = [2]float64{math.Inf(-1), math.Inf(-1)}
+			lo := [2]float64{math.Inf(1), math.Inf(1)}
+			hi := [2]float64{math.Inf(-1), math.Inf(-1)}
+			var mean [2]float64
 			ok := true
 			for _, r := range w {
 				for d, v := range [2]float64{float64(r.X), float64(r.Y)} {
@@ -79,15 +79,14 @@ func stillNoise(eps [][]Report) float64 {
 				continue
 			}
 			for _, r := range w {
-				dx, dy := float64(r.X)-mean[0], float64(r.Y)-mean[1]
-				sum, n = sum+dx*dx+dy*dy, n+2
+				dev = append(dev, abs(float64(r.X)-mean[0]), abs(float64(r.Y)-mean[1]))
 			}
 		}
 	}
-	if n == 0 {
+	if len(dev) < 200 {
 		return 0
 	}
-	return math.Sqrt(sum / n)
+	return percentile(dev, 0.99)
 }
 
 // check: a recording must look like what was asked (R11). A wrong one would teach wrong numbers.
@@ -280,49 +279,35 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 				}
 			}
 		}
-		// Noise: while the fingers are still, the position wanders more than its report-to-report noise
-		// shows; take what is larger.
-		noise := max(1.4826*percentile(dd, 0.5)/math.Sqrt(6), stillNoise(group2reports(group)))
+		noise := 1.4826 * percentile(dd, 0.5) / math.Sqrt(6)
 		press := max(percentile(dz, 0.9), 1)
 		lag := percentile(dt, 0.5)
+		// How fast a finger changes its speed: what is left of the changes of the step when the noise is
+		// taken out (a change of the step is 6 times the noise squared, plus acceleration * time squared).
+		var sq float64
+		for _, v := range dd {
+			sq += v * v
+		}
+		accel := math.Sqrt(max(sq/float64(len(dd))-6*noise*noise, 0)) / (lag * lag)
+		need(within("how fast a finger changes its speed", accel, 2000, 500000))
 		need(within("noise of the position", noise, 0.2, 40))
 		need(within("time between reports", lag, 0.004, 0.05))
 		if i == 0 {
-			m.Noise1, m.Press1, m.Lag1 = noise, press, lag
+			m.Noise1, m.Press1, m.Lag1, m.Accel1 = noise, press, lag, accel
 		} else {
-			m.Noise2, m.Press2, m.Lag2 = noise, press, lag
+			m.Noise2, m.Press2, m.Lag2, m.Accel2 = noise, press, lag, accel
+			// How far the position goes from its mean while two fingers are still: the output must not move then.
+			if still := stillWander(group2reports(group)); still > 0 {
+				m.Still = still
+				need(within("how far the position wanders while two fingers are still", still, 1, 80))
+			} else {
+				notes = append(notes, "the two fingers were never still: how far the position wanders then stays as it was")
+			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return prev, nil, err
 	}
-
-	// How hard to smooth: try a few pairs (a finger at rest, a finger that moves) and take the one that
-	// trembles and jumps least, among those that keep the lag in every touch.
-	fitMotion := func(group []taken, limit float64, rest, gain *float64) {
-		best := math.Inf(1)
-		r0, g0 := *rest, *gain
-		for _, r := range []float64{300, 1000, 3000, 10000, 30000, 100000} {
-			for _, g := range []float64{0, 3, 8, 20} {
-				*rest, *gain = r, g
-				worst, shake := 0.0, 0.0
-				for _, t := range group {
-					o := play(t.rec, cal)
-					worst = max(worst, o.lag, o.lagWorst)
-					shake += o.tremble + o.rough/10 + float64(o.glitches)
-				}
-				if worst <= limit && shake < best {
-					best, r0, g0 = shake, r, g
-				}
-			}
-		}
-		*rest, *gain = r0, g0
-		if math.IsInf(best, 1) {
-			notes = append(notes, "no smoothing kept the lag in its limit: the smoothing stays as it was")
-		}
-	}
-	fitMotion(one, LagLimit1, &m.Rest1, &m.Gain1)
-	fitMotion(two, LagLimit2, &m.Rest2, &m.Gain2)
 
 	// The last check (R11): the filter with the new numbers, on the same recordings. One finger must never
 	// be two, and every tap must be one touch.
