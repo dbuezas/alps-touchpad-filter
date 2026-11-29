@@ -37,29 +37,37 @@ of a finger near the pad (for the pressure at which a touch starts; that number 
 tray for the new program, momentum after a swipe (not a requirement so far). The old filter (`filter.go` and
 what belongs to it) goes when the new program has all of that.
 
-With the learned numbers:
+With the learned numbers. "Pad" is what the desktop would get without the filter: the pad's last report.
 
-| Recording | Truth | R1 touches | R2 "one, then two" | R3 with two | R4 taps | R6 glitches, pad -> out | R10 lag | Roughness, pad -> out |
-|---|---|---|---|---|---|---|---|---|
-| `diag` | 2 two-finger touches | 2 | 1 | | | 7 -> 1 | 27 ms | 9.0 -> 8.9 |
-| `side` | two-finger scroll, some lifts | 7 | 2 | | | 11 -> 2 | 36 ms | 8.6 -> 6.7 |
-| `stack` | two-finger scroll, some lifts | 22 | 2 | | | 48 -> 11 | 27 ms | 23.9 -> 18.1 |
-| `hscroll` | 15 two-finger swipes | 15 | 2 | | | 9 -> 0 | 23 ms | 16.1 -> 9.0 |
-| `tremble45` | scroll at 45 degrees, fingers still in between | 4 | 0 | | | 3 -> 0 | 14 ms | 6.9 -> 2.9 |
-| `ghosts_two` | 1 two-finger touch | 1 | 1 | | | 0 -> 0 | 32 ms | 2.6 -> 3.0 |
-| `one` | one finger | 13 | | 0 | | 0 -> 2 | 10 ms | 7.3 -> 7.6 |
-| `ghosts_one` | one finger, with ghosts | 1 | | 0 | | 0 -> 0 | 10 ms | 5.3 -> 6.1 |
-| `taps_diag` | 20 two-finger taps | 20 | 0 | | 19 of 20 | | | |
-| `taps_side_two` | 10 two-finger taps | 10 | 0 | | 8 of 10 | | | |
-| `taps_side_one` | 10 one-finger taps | 10 | | 0 | 10 of 10 | | | |
+| Recording | Truth | R1 touches | R2 "one, then two" | R4 taps | R6 glitches, pad -> out | Lag | Roughness, pad -> out |
+|---|---|---|---|---|---|---|---|
+| `diag` | 2 two-finger touches | 2 | 1 | | 209 -> 0 | 7 ms | 48.8 -> 8.5 |
+| `side` | two-finger scroll, some lifts | 7 | 2 | | 193 -> 6 | 20 ms | 47.7 -> 8.7 |
+| `stack` | two-finger scroll, some lifts | 22 | 2 | | 280 -> 7 | 15 ms | 87.6 -> 13.8 |
+| `hscroll` | 15 two-finger swipes | 15 | 2 | | 93 -> 4 | 18 ms | 62.4 -> 11.9 |
+| `tremble45` | scroll at 45 degrees, still in between | 4 | 0 | | 6 -> 0 | 4 ms | 25.4 -> 2.4 |
+| `drift45` | two fingers still at 45 degrees | 1 | 0 | | 64 -> 1 | | 34.9 -> 7.2 |
+| `noscroll45` | scroll at 45 degrees that stalls | 5 | 1 | | 132 -> 6 | | 52.4 -> 9.5 |
+| `ghosts_two` | 1 two-finger touch | 1 | 1 | | 2 -> 0 | 21 ms | 24.3 -> 4.3 |
+| `one` | one finger | 13, none with two | | | 26 -> 31 | 0.5 ms | 18.9 -> 20.7 |
+| `ghosts_one` | one finger, with ghosts | 1, none with two | | | 2 -> 4 | 0.1 ms | 21.0 -> 20.6 |
+| `taps_diag` | 20 two-finger taps | 20 | 0 | 19 of 20 | | | |
+| `taps_side_two` | 10 two-finger taps | 10 | 0 | 8 of 10 | | | |
+| `taps_side_one` | 10 one-finger taps | 10, none with two | | 10 of 10 | | | |
 
 A glitch is a step of 10 ms that differs from the step before by more than 60 units. Roughness is the mean
-change of the step per 10 ms. R13: while the fingers are still at 45 degrees (`tremble45`) the position moves
-3.65 units per 10 ms on the pad and 0.16 in the output.
+change of the step per 10 ms. Both are counted on a clock of 10 ms, which the pad's reports do not keep: that
+alone gives the pad, and a one-finger output that follows it, their numbers.
+
+R14, one finger: the output is 2.7 units from the pad's position on average (`one`), 0.7 with ghosts. R13, still
+fingers: on `tremble45` the pad's position moves 4.1 units per 10 ms and the output 0.15; on `drift45` the pad's
+position goes 6617 units in 14 s and the output 2126 (not met).
 
 The position filter has no chosen numbers: the noise of the position and how fast a finger changes its speed
-are measured from the recordings. A first version chose the smoothing that trembled least; that made the
-pointer feel like rubber with one finger and still trembled with two (tried on the laptop), so it is gone.
+are measured from the recordings. Tried on the laptop and taken out again: choosing the smoothing that trembled
+least (the pointer felt like rubber); with one finger, not following a position far from what the filter
+expects, and running one report behind (the output stayed 100 units and more away from the finger after a
+fast move, and lagged).
 
 Open:
 

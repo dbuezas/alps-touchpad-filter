@@ -22,6 +22,7 @@ type outcome struct {
 	rawGlitches         int       // the same in the pad's own positions
 	tremble, rawTremble float64   // R10: mean step per 10 ms while the fingers are still (the pad's position stays within Still for 0.4 s)
 	path, rawPath       float64   // how far the output and the pad's position went in all, in units (for recordings where the fingers are still)
+	away, awayMax       float64   // R14: how far the output is from the pad's position at the same moment: mean and most, in units
 }
 
 // Still: the fingers do not move when the pad's position stays within this many units for 0.4 s.
@@ -49,21 +50,16 @@ func tremble(hist, rhist [][2]float64, sum, rsum, n *float64) {
 // Glitch: a change of the step, in units per 10 ms, that a finger cannot make.
 const Glitch = 60.0
 
-// rawAt gives the pad's own position at a time, on a straight line between its two nearest reports.
+// rawAt gives the pad's own position at a time: that of its last report with pressure. It is what the desktop
+// has at that moment when there is no filter.
 func rawAt(reports []Report, i int, now float64) (x, y float64, ok bool) {
 	for i > 0 && (reports[i-1].T > now || reports[i-1].Z == 0) {
 		i--
 	}
-	j := i
-	for j < len(reports) && reports[j].Z == 0 {
-		j++
-	}
-	if i == 0 || j >= len(reports) || reports[j].T-reports[i-1].T > 0.05 {
+	if i == 0 || now-reports[i-1].T > 0.05 {
 		return 0, 0, false
 	}
-	a, b := reports[i-1], reports[j]
-	f := (now - a.T) / (b.T - a.T)
-	return float64(a.X) + f*float64(b.X-a.X), float64(a.Y) + f*float64(b.Y-a.Y), true
+	return float64(reports[i-1].X), float64(reports[i-1].Y), true
 }
 
 // TapTime: libinput takes a touch shorter than this (and still) for a tap.
@@ -79,7 +75,7 @@ func play(rec *Recording, cal Cal) outcome {
 	var x0, y0, far float64
 	var hist [][2]float64 // output positions of this touch, one per 10 ms
 	var rhist [][2]float64
-	var lagNum, lagDen, n, stillN float64
+	var lagNum, lagDen, n, stillN, awayN float64
 	var tNum, tDen, tN float64 // lag of this touch
 	startFingers, maxFingers := 0, 0
 	end := reports[len(reports)-1].T + 2*cal.Wait + 0.05
@@ -104,6 +100,10 @@ func play(rec *Recording, cal Cal) outcome {
 			} else {
 				tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
 				hist, rhist = hist[:0], rhist[:0] // a hole in the pad's data: start the comparison again
+			}
+			if k := len(hist); k >= 1 {
+				d := max(abs(hist[k-1][0]-rhist[k-1][0]), abs(hist[k-1][1]-rhist[k-1][1]))
+				o.away, o.awayMax, awayN = o.away+d, max(o.awayMax, d), awayN+1
 			}
 			if k := len(hist); k >= 2 {
 				o.path += abs(hist[k-1][0]-hist[k-2][0]) + abs(hist[k-1][1]-hist[k-2][1])
@@ -161,6 +161,9 @@ func play(rec *Recording, cal Cal) outcome {
 	}
 	if n > 0 {
 		o.rough, o.rawRough = math.Sqrt(o.rough/n), math.Sqrt(o.rawRough/n)
+	}
+	if awayN > 0 {
+		o.away /= awayN
 	}
 	if stillN > 0 {
 		o.tremble, o.rawTremble = o.tremble/stillN, o.rawTremble/stillN

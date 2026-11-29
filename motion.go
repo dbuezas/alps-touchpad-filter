@@ -17,8 +17,8 @@ type MotionCal struct {
 	Pitch  [2]float64 `json:"pitch"`  // units from one electrode to the next, columns and rows (rows count from the bottom, so negative)
 	First  [2]float64 `json:"first"`  // position of electrode 0
 	Margin float64    `json:"margin"` // electrodes the exact position may be beside its blob
-	Lag1   float64    `json:"lag1"`   // seconds the output runs behind the pad with one finger: about one report
-	Lag2   float64    `json:"lag2"`   // the same with two fingers, when the reports come half as often
+	Lag1   float64    `json:"lag1"`   // seconds from one report to the next with one finger
+	Lag2   float64    `json:"lag2"`   // the same with two fingers: the reports come half as often
 }
 
 // axis is the Kalman filter of one axis: position and speed, with their uncertainty.
@@ -41,13 +41,15 @@ func (a *axis) predict(dt, accel float64) {
 	a.pvv += q * dt * dt
 }
 
-// update takes the pad's position z with its noise. A step far outside what the filter expects is the exact
-// position going over to the other finger, or a ghost: the filter does not follow it, the output goes on
-// from where it was.
+// update takes the pad's position z with its noise. With two fingers (jump > 0), a step far outside what the
+// filter expects is the exact position going over to the other finger: the filter does not follow it, the
+// output goes on from where it was. With one finger there is no other finger: every position is followed, so
+// the output can never stay away from the pad's position (R14). A fast move is far outside what the filter
+// expects too; taken for a jump, it left the output 100 units and more behind for the rest of the touch.
 func (a *axis) update(z, noise, jump float64) (followed bool) {
 	innov := z + a.off - a.x
 	s := a.pxx + noise*noise
-	if innov*innov > jump*jump*s {
+	if jump > 0 && innov*innov > jump*jump*s {
 		a.off -= innov
 		return false
 	}
@@ -136,7 +138,11 @@ func (m *motion) step(r Report, two bool) {
 		}
 		m.ax[i].predict(dt, accel)
 		m.did[i] = "jump"
-		if m.ax[i].update(pos[i], m.weight*noise, m.cal.Jump) {
+		jump := m.cal.Jump
+		if !two {
+			jump = 0
+		}
+		if m.ax[i].update(pos[i], m.weight*noise, jump) {
 			m.did[i] = "followed"
 		}
 	}
@@ -152,14 +158,22 @@ func (m *motion) onBlob(i int, pos float64, bits int) bool {
 	return false
 }
 
-// at gives the position for the time now. The output runs a little behind the pad, so most of the time it is
-// a point between the last two reports: on the curve that has the filter's position and speed at both (R10).
-// Past the last report it goes on with the last speed, until the next report is due.
+// at gives the position for the time now.
 //
-// With two fingers, still is still (R13): the pad's position wanders while the fingers do not move, and the
-// desktop would scroll with it. So the output stays where it is until the position is more than Still away,
-// and then follows at that distance.
+// With one finger it is the filter's position at the last report (R14): the pad sends 100 reports per second
+// with little noise, and that is what the desktop gets, with no delay. Going on with the filter's speed until
+// the next report would give more positions, but the speed is too unsure for that: the output shook three
+// times as much as the pad (measured on the one-finger recordings).
+//
+// With two fingers the reports come half as often and are much noisier. The output runs one report behind and
+// is a point between the last two reports, on the curve that has the filter's position and speed at both
+// (R10): twice as many positions as reports. And still is still (R13): the pad's position wanders while the
+// fingers do not move, and the desktop would scroll with it. So the output stays where it is until the
+// position is more than Still away, and then follows at that distance.
 func (m *motion) at(now float64) (x, y float64) {
+	if !m.two {
+		return m.ax[0].x, m.ax[1].x
+	}
 	t := now - m.lag
 	var p [2]float64
 	for i := range p {
@@ -170,10 +184,8 @@ func (m *motion) at(now float64) (x, y float64) {
 		} else {
 			p[i] = b.x + b.v*min(t-m.t, m.lag) // never further than to where the next report is due
 		}
-		if m.two {
-			m.out[i] = min(max(m.out[i], p[i]-m.cal.Still), p[i]+m.cal.Still)
-			p[i] = m.out[i]
-		}
+		m.out[i] = min(max(m.out[i], p[i]-m.cal.Still), p[i]+m.cal.Still)
+		p[i] = m.out[i]
 	}
 	return p[0], p[1]
 }
