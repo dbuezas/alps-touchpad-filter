@@ -9,10 +9,8 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -75,14 +73,6 @@ func runDaemon(name string) error {
 	// Only the real filter (no pad name given) reports its state: a test instance on a fake pad (selftest,
 	// libinput-check) must not overwrite it, or the tray icon shows the test's mode instead of the real one.
 	report := name == ""
-	// the service stops the filter with a signal: take the trace event away first
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-sig
-		rawCleanup()
-		os.Exit(0)
-	}()
 	if report {
 		writeState(mode, "calibration", from, "own_calibration", from == OwnCalibration)
 	}
@@ -132,14 +122,6 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 	}
 	setMode(*mode)
 
-	tap, err := openRawTap(src, ax, ay)
-	if err != nil {
-		log.Printf("no raw reader (%v): the finger count comes from the kernel only", err)
-	} else {
-		log.Printf("raw reader on %q: the finger count comes from the pad's picture", tap.Port)
-		defer tap.Close()
-	}
-
 	events := make(chan []recEvent, 16)
 	gone := make(chan error, 1)
 	go func() {
@@ -186,9 +168,6 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 			}
 		case tevs := <-events:
 			now := time.Since(start).Seconds()
-			if tap != nil {
-				tevs = tap.annotate(tevs)
-			}
 			rec.write(tevs)
 			evs := make([]Event, len(tevs))
 			for i, e := range tevs {
@@ -228,8 +207,8 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 		}
 		if time.Since(statsT) > time.Minute {
 			if s := f.Stats; s["frames"] > 0 {
-				log.Printf("last minute: frames=%d with_picture=%d ghosts_filtered=%d jumps_absorbed=%d lifts_held=%d glides=%d two_finger_starts=%d lift_rollbacks=%d",
-					s["frames"], s["pictures"], s["ghosts"], s["jumps"], s["lifts"], s["glides"], s["twos"], s["rollbacks"])
+				log.Printf("last minute: frames=%d ghosts_filtered=%d jumps_absorbed=%d lifts_held=%d glides=%d two_finger_starts=%d lift_rollbacks=%d",
+					s["frames"], s["ghosts"], s["jumps"], s["lifts"], s["glides"], s["twos"], s["rollbacks"])
 			}
 			f.Stats = map[string]int{}
 			statsT = time.Now()
