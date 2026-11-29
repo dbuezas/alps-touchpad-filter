@@ -59,13 +59,6 @@ The filter grabs the real pad and offers a clean virtual pad, called "<name of t
   second-finger position moves (a ghost jumps far, a real finger moves in small steps). It decides
   "two fingers" in about 40 ms. It reads every report from the first contact, also the ones before the
   pressure is high enough for a touch: a two-finger tap has only 5 or 6 reports in all.
-- **The pad's picture** (ALPS protocol v3 on a PS/2 port only): with more than one contact the pad also sends
-  which of its 15 columns and 11 rows feel something. The kernel makes a finger count and two corner points
-  from that and drops the rest. The filter listens to the pad's bytes next to the kernel driver and reads the
-  picture itself. The pad can see two fingers at most, so every picture is one finger or two: two blobs on an
-  axis are two fingers, one blob too wide for one finger is two fingers close together. The picture then
-  takes the place of the pad's count and of the second-finger position in the model: the count flickers
-  between one and two while the picture stays the same. See "The raw reader" below.
 - **Touch from pressure:** a touch starts just above what a near finger ever reaches, and ends when the
   pressure stays low for 60 ms (a moving finger dips for a shorter time).
 - **Hold still** while a finger lands or lifts (pressure changing fast), and while two fingers become one.
@@ -80,26 +73,6 @@ The filter grabs the real pad and offers a clean virtual pad, called "<name of t
 
 Some methods and numbers come from Chrome OS's libgestures and from libinput; the rest are measured.
 Every minute with activity, the filter logs what it did: `journalctl -u tpfilter`.
-
-## The raw reader
-
-The filter gets the pad's bytes from a kprobe trace event on the kernel function `serio_interrupt`
-(`/sys/kernel/tracing/instances/tpfilter`), limited inside the kernel to the pad's port, so the keyboard's
-bytes are never read. It only listens: the kernel driver works as before. A picture is used for a report only
-when the report made from the raw bytes has the same position and pressure as the kernel's report (93 % of
-the reports on my laptop); the others use the kernel's count as before. So does everything when the reader
-cannot start: the log (`journalctl -u tpfilter`) says "no raw reader" and why. The line "last minute" in the
-log shows how many reports had a picture (`with_picture`).
-
-On raw bytes recorded from my pad and replayed (`testdata/raw`, `go test -run TestPicture -v`), share of the
-touch time the virtual pad shows two fingers, without and with the picture: fingers side by side 99 % and
-99 %, diagonal 92 % and 99 %, one above the other 85 % and 99 %, diagonal two-finger taps 72 % and 94 %
-(15 and 17 taps of 20 seen as two fingers). One finger: no two-finger time in both.
-
-Not known yet: how the picture looks in a session with many ghost fingers; I have no raw recording of one.
-The numbers for the picture (the widest blob of one finger, and what each kind of picture is worth) are in
-the calibration file under `picture`; the learning step does not learn them yet, so they are the ones of my
-pad.
 
 ## Calibration
 
@@ -148,8 +121,6 @@ gives one static program. GitHub builds it on every push; a tag `v*` makes a rel
 | `replay.go`, `filter_test.go` | Run the filter on every recording in `captures/` with a fake clock, on any OS: `go test`, or `go run . replay captures/two_slow.csv`. The test compares with the known output (`testdata/golden.sha256`). |
 | `calibrate_test.go` | The learning step must give the known calibration (`testdata/calibration.golden.json`) from `captures/`. |
 | `trace_test.go` | Shows what the finger-count model believes at every report of a recording: `FILE=two_taps_diag.csv go test -run TestTrace -v` (also `FROM=` and `TO=`, in seconds). |
-| `picture.go`, `raw_linux.go` | The pad's picture: what it says about the finger count, and the reader that gets it from the pad's raw bytes. |
-| `rawemu.go`, `picture_test.go` | What the kernel driver does with the pad's packets, done again here: it tells which picture belongs to which report, and `tpfilter rawconvert LOG` makes a recording with pictures from a log of raw bytes (kernel log with `i8042.debug=1`), for `testdata/raw`. |
 | `selftest_linux.go` | `sudo tpfilter selftest`: makes a fake pad, runs the filter on it, checks what comes out. |
 | `captures/` | Labeled recordings of my pad. |
 | `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
@@ -191,8 +162,6 @@ finger in the air.
   only from the start of the touch); a scroll with stacked fingers is seen as two fingers 85 % of the time
   (56 %), a diagonal one 89 % (81 %). The price, in the two ghost-heavy recordings below: 4 and 4 false
   two-finger starts (4 and 2). Some taps cannot be saved: the pad reports one finger for the whole tap.
-  These numbers are without the pad's picture; with it, see "The raw reader".
-- With the picture, a contact much wider than a finger (a thumb laid flat) can be taken for two fingers.
 - A very short, very light two-finger stroke (about 1 mm in 0.15 s) looks like a two-finger tap and can give
   a right click.
 - In a session with many ghost fingers (about 3 per second) the filter still starts a few false two-finger
