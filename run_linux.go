@@ -1,15 +1,99 @@
-// The running program: the pad's bytes go through the estimator to a virtual pad.
+// The running program: the pad's bytes go through the estimator to a virtual pad. Also the control socket that
+// the tray icon (and "tpfilter mode") talk to.
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
+	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
+
+const (
+	ModeFile  = "/etc/tpfilter/mode" // the chosen mode survives a restart
+	CtlPath   = "/run/tpfilter/ctl"  // a socket; anyone logged in may send a mode
+	StatePath = "/run/tpfilter/state"
+	Suffix    = " filtered" // the virtual pad is called "<name of the real pad> filtered"
+)
+
+// Modes: on; single = one finger only (nothing can scroll by mistake); off = the kernel's pad drives the desktop.
+var Modes = []string{"on", "single", "off"}
+
+func isMode(m string) bool {
+	for _, k := range Modes {
+		if k == m {
+			return true
+		}
+	}
+	return false
+}
+
+// state is what the filter does now, for the tray icon.
+var state = map[string]any{}
+
+func writeState(kv ...any) {
+	for i := 0; i+1 < len(kv); i += 2 {
+		state[kv[i].(string)] = kv[i+1]
+	}
+	b, _ := json.Marshal(state)
+	if os.WriteFile(StatePath+".tmp", b, 0o644) == nil {
+		os.Rename(StatePath+".tmp", StatePath)
+	}
+}
+
+// openControl makes the socket for the tray icon. Commands arrive on the channel.
+func openControl() <-chan string {
+	ch := make(chan string, 8)
+	os.MkdirAll(filepath.Dir(CtlPath), 0o755)
+	os.Remove(CtlPath)
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: CtlPath, Net: "unixgram"})
+	if err != nil {
+		log.Printf("no control socket (%v): the mode cannot be changed while running", err)
+		return ch
+	}
+	os.Chmod(CtlPath, 0o666)
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			n, _, err := conn.ReadFromUnix(buf)
+			if err != nil {
+				return
+			}
+			ch <- strings.TrimSpace(string(buf[:n]))
+		}
+	}()
+	return ch
+}
+
+// modeCommand: "tpfilter mode" shows what the running filter does; "tpfilter mode single" changes it.
+func modeCommand(args []string) error {
+	if len(args) == 0 {
+		b, err := os.ReadFile(StatePath)
+		if err != nil {
+			return errors.New("the filter is not running")
+		}
+		fmt.Println(string(b))
+		return nil
+	}
+	if !isMode(args[0]) {
+		return fmt.Errorf("unknown mode %q (use one of: %s)", args[0], strings.Join(Modes, ", "))
+	}
+	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: CtlPath, Net: "unixgram"})
+	if err != nil {
+		return fmt.Errorf("the filter does not answer (%v)", err)
+	}
+	defer conn.Close()
+	_, err = conn.Write([]byte(args[0]))
+	return err
+}
 
 // virtualPad writes the estimator's state to the desktop, changes only.
 type virtualPad struct {
@@ -52,13 +136,20 @@ func (p *virtualPad) show(s State, buttons [3]bool) {
 	}
 }
 
-func runRaw(withLab bool) error {
+// runCommand is "tpfilter run [--lab]", what the service starts.
+func runCommand(withLab bool) error {
 	log.SetFlags(0)
-	cal, err := DefaultCal()
+	cal, from, err := LoadCal()
 	if err != nil {
 		return err
 	}
-	log.Printf("tpfilter %s, from the pad's raw bytes", version)
+	log.Printf("tpfilter %s; calibration: %s", version, from)
+	mode := "on"
+	if b, err := os.ReadFile(ModeFile); err == nil && isMode(strings.TrimSpace(string(b))) {
+		mode = strings.TrimSpace(string(b))
+	}
+	writeState("mode", mode, "calibration", from, "own_calibration", from == OwnCal)
+	ctl := openControl()
 	var lab *Lab // nil: no lab page
 	if withLab {
 		lab = StartLab(cal.Motion)
@@ -70,9 +161,11 @@ func runRaw(withLab bool) error {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		err := runRawPad(d, cal, lab)
+		writeState("pad", d.Name)
+		err := runPad(d, cal, &mode, ctl, lab)
 		d.Close()
 		if errors.Is(err, errDeaf) {
+			writeState("mode", "off")
 			return err // the kernel's pad drives the desktop now; trying again would only cost touches
 		}
 		if err.Error() != said { // the same trouble again and again is said once
@@ -88,7 +181,15 @@ var errDeaf = errors.New("the pad is touched but no bytes come: the touchpad is 
 // DeafTime: the kernel says "touch" this long and the tap gave nothing: the tap does not work.
 const DeafTime = 0.3
 
-func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
+// estimatorFor: in mode single there are never two fingers.
+func estimatorFor(mode string, cal Cal) *Estimator {
+	if mode == "single" {
+		cal.Strong, cal.Weak = math.MaxInt32, math.MaxInt32
+	}
+	return NewEstimator(cal)
+}
+
+func runPad(src *InputDevice, cal Cal, mode *string, ctl <-chan string, lab *Lab) error {
 	ax, e1 := src.AbsInfo(ABS_X)
 	ay, e2 := src.AbsInfo(ABS_Y)
 	if err := errors.Join(e1, e2); err != nil {
@@ -108,11 +209,22 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 	}
 	defer u.Close()
 	// R7: the kernel's pad is only made silent. When this program ends, the grab ends with it.
-	if err := src.Grab(true); err != nil {
+	grabbed := false
+	setGrab := func(want bool) error {
+		if want == grabbed {
+			return nil
+		}
+		err := src.Grab(want)
+		if err == nil {
+			grabbed = want
+		}
 		return err
 	}
-	defer src.Grab(false)
-	log.Printf("listening on %q", tap.Port)
+	if err := setGrab(*mode != "off"); err != nil {
+		return err
+	}
+	defer setGrab(false)
+	log.Printf("listening on %q, mode %s", tap.Port, *mode)
 
 	kernel := make(chan []Event, 16)
 	gone := make(chan error, 1)
@@ -133,7 +245,7 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 	var (
 		framer  Framer
 		asm     Assembler
-		est     = NewEstimator(cal)
+		est     = estimatorFor(*mode, cal)
 		pad     = virtualPad{u: u}
 		buttons [3]bool
 		start   = time.Now()
@@ -177,7 +289,21 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 			os.Exit(0)
 		case err := <-gone:
 			return err
+		case m := <-ctl:
+			if isMode(m) && m != *mode {
+				*mode = m
+				pad.show(State{}, [3]bool{}) // let go of everything before the mode changes
+				if err := setGrab(m != "off"); err != nil {
+					log.Printf("mode %s: %v", m, err)
+				}
+				est = estimatorFor(m, cal)
+				os.MkdirAll(filepath.Dir(ModeFile), 0o755)
+				os.WriteFile(ModeFile, []byte(m+"\n"), 0o644)
+				writeState("mode", m)
+				log.Printf("mode: %s", m)
+			}
 		case mc := <-tune:
+			cal.Motion = mc
 			est.cal.Motion = mc
 			log.Printf("lab: dead zone now %.3g units with one finger, %.3g with two (from the next touch)", mc.Still1, mc.Still2)
 		case evs := <-kernel:
@@ -199,7 +325,9 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 			for _, b := range bs {
 				if p, ok := framer.Add(b.T+shift, b.B); ok {
 					lab.Packet(TimedPacket{b.T + shift, p})
-					step(asm.Add(b.T+shift, p))
+					if *mode != "off" {
+						step(asm.Add(b.T+shift, p))
+					}
 				}
 			}
 		case <-tick.C:
@@ -208,10 +336,12 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 		if since, ok := asm.Waiting(); ok && now-since > PictureWait {
 			step(asm.Flush(nil))
 		}
-		if now-touched > DeafTime && touched > heard {
-			return errDeaf
+		if *mode != "off" {
+			if now-touched > DeafTime && touched > heard {
+				return errDeaf
+			}
+			pad.show(est.At(now), buttons)
 		}
-		pad.show(est.At(now), buttons)
 		if time.Since(logged) > time.Minute {
 			if reports > 0 {
 				log.Printf("last minute: %d reports", reports)

@@ -26,16 +26,16 @@ are limits in the test (`limits` in `requirements_test.go`), so the test fails w
 
 ## State
 
-The new filter works from the pad's packets only: `pad.go` (packets), `estimate.go` (contact, finger count,
-start of a touch), `motion.go` (position, a Kalman filter per axis), `tap_linux.go` and `run_linux.go` (the
-running program, `tpfilter run2`), `calibration.go` (measures every number from recordings and refuses wrong
-ones), `measure.go` (the numbers of this table). `cal.default.json` is what the calibration learns from
-`recordings/`; a test keeps it so.
+The filter works from the pad's packets only. `pad.go` (packets), `estimate.go` (contact, finger count, start
+of a touch), `motion.go` (position: one finger has no filter, two fingers a Kalman filter per axis; a dead zone
+for both), `tap_linux.go` and `run_linux.go` (the running program), `calibrate.go` (the guided recording) and
+`calibration.go` (measures every number and refuses wrong recordings), `measure.go` (the numbers of this table),
+`lab*` (the page that shows what the filter does, live or for a recording). `cal.default.json` is what the
+calibration learns from `recordings/`; a test keeps it so.
 
-Not there yet: the guided recording for the calibration (the tasks on the screen, each one twice), a recording
-of a finger near the pad (for the pressure at which a touch starts; that number is set by hand), modes and
-tray for the new program, momentum after a swipe (not a requirement so far). The old filter (`filter.go` and
-what belongs to it) goes when the new program has all of that.
+Not there yet: a recording of a finger near the pad (the pressure at which a touch starts is set by hand),
+the second take of each calibration task (R11: learn on one, check on the other), momentum after a swipe
+(not a requirement so far).
 
 With the learned numbers. "Pad" is what the desktop would get without the filter: the pad's last report.
 

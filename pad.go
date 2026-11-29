@@ -49,7 +49,13 @@ func (f *Framer) Add(t float64, b byte) (Packet, bool) {
 	return p, true
 }
 
-func (p Packet) isPicture() bool      { return p[0]&0x40 != 0 }
+func (p Packet) isPicture() bool { return p[0]&0x40 != 0 }
+
+// position: what a position packet says (without the time).
+func (p Packet) position() Report {
+	return Report{X: int(p[1]&0x7f)<<4 | int(p[4]&0x30)>>2 | int(p[0]&0x30)>>4, Y: int(p[2]&0x7f)<<4 | int(p[4]&0x0f),
+		Z: int(p[5] & 0x7f), Left: p[3]&1 != 0, Right: p[3]&2 != 0, Middle: p[3]&4 != 0}
+}
 func (p Packet) pictureFollows() bool { return p[4]&0x40 != 0 }
 
 // Assembler joins each position packet with the picture packet that follows it.
@@ -75,10 +81,8 @@ func (a *Assembler) Add(t float64, p Packet) []Report {
 		return append(out, r)
 	}
 	out = a.Flush(out)
-	r := Report{T: t,
-		X: int(p[1]&0x7f)<<4 | int(p[4]&0x30)>>2 | int(p[0]&0x30)>>4,
-		Y: int(p[2]&0x7f)<<4 | int(p[4]&0x0f),
-		Z: int(p[5] & 0x7f), Left: p[3]&1 != 0, Right: p[3]&2 != 0, Middle: p[3]&4 != 0}
+	r := p.position()
+	r.T = t
 	if p.pictureFollows() {
 		a.held, a.holding = r, true
 		return out

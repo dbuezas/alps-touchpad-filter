@@ -9,17 +9,51 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 )
 
 //go:embed cal.default.json
 var defaultCal []byte
 
+// OwnCal is the calibration made on this pad.
+const OwnCal = "/etc/tpfilter/cal.json"
+
 // DefaultCal: the numbers of my pad, learned from recordings/ (the test keeps the file in step with them).
 // The filter uses them until the calibration has measured the pad it runs on.
 func DefaultCal() (cal Cal, err error) {
 	err = json.Unmarshal(defaultCal, &cal)
 	return
+}
+
+// LoadCal gives this pad's own numbers, or the built-in ones, and where they came from.
+func LoadCal() (Cal, string, error) {
+	b, err := os.ReadFile(OwnCal)
+	if err != nil {
+		cal, err := DefaultCal()
+		return cal, "built-in (not calibrated on this pad yet)", err
+	}
+	var cal Cal
+	if err := json.Unmarshal(b, &cal); err != nil {
+		return cal, OwnCal, fmt.Errorf("%s: %v", OwnCal, err)
+	}
+	return cal, OwnCal, nil
+}
+
+// SaveCal writes the numbers so that a reader never sees half a file.
+func SaveCal(cal Cal, path string) error {
+	b, err := json.MarshalIndent(cal, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 // Limits of R10: the output may be this far behind the pad, in seconds, with one and with two fingers.

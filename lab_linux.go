@@ -1,6 +1,6 @@
 // The lab: a page that shows what the pad sends and what the filter makes of it, while the filter runs
-// ("tpfilter run2 --lab", then http://127.0.0.1:8765 on the laptop itself). A button saves the last seconds
-// of touching as a recording, to look at a moment that went wrong.
+// ("tpfilter run --lab", then http://127.0.0.1:8765 on the laptop itself). Any key asks what went wrong and
+// saves the last minute of touching as a recording, to look at that moment.
 package main
 
 import (

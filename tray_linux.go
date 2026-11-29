@@ -21,7 +21,6 @@ import (
 var modeLabels = map[string]string{
 	"on":     "Filter on, with two-finger scrolling",
 	"single": "Filter on, one finger only (nothing can scroll by mistake)",
-	"raw":    "No filter, with two-finger scrolling (the touchpad's own data)",
 	"off":    "Filter off (the touchpad as it is when the filter is not installed)",
 }
 
@@ -110,7 +109,7 @@ func trayReady() {
 		items[m] = systray.AddMenuItemCheckbox(modeLabels[m], "", false)
 	}
 	systray.AddSeparator()
-	calibrate := systray.AddMenuItem("Calibrate the touchpad ... (about 5 minutes)", "")
+	calibrate := systray.AddMenuItem("Calibrate the touchpad ... (about 4 minutes)", "")
 	report := systray.AddMenuItem("Show the calibration report", "")
 	note := systray.AddMenuItem("Not calibrated on this touchpad yet", "")
 	note.Disable()
@@ -139,7 +138,7 @@ func trayReady() {
 			head.SetTitle("Touchpad filter: NOT running")
 			pad.Hide()
 		default:
-			if mode == "off" || mode == "raw" {
+			if mode == "off" {
 				systray.SetIcon(icons["off"])
 			} else {
 				systray.SetIcon(icons["on"])
