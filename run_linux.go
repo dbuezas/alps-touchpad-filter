@@ -59,6 +59,7 @@ func runRaw() error {
 		return err
 	}
 	log.Printf("tpfilter %s, from the pad's raw bytes", version)
+	said := ""
 	for {
 		d := FindPad("")
 		if d == nil {
@@ -70,7 +71,10 @@ func runRaw() error {
 		if errors.Is(err, errDeaf) {
 			return err // the kernel's pad drives the desktop now; trying again would only cost touches
 		}
-		log.Printf("pad went away (%v); waiting for it to come back", err)
+		if err.Error() != said { // the same trouble again and again is said once
+			said = err.Error()
+			log.Printf("not filtering (%v); trying again until it works", err)
+		}
 		time.Sleep(time.Second)
 	}
 }
@@ -88,7 +92,7 @@ func runRawPad(src *InputDevice, cal Cal) error {
 	}
 	tap, err := OpenTap(src)
 	if err != nil {
-		return errors.Join(errDeaf, err)
+		return err // also right after a wake-up, while the kernel still sets the pad up: the caller tries again
 	}
 	defer tap.Close()
 	u, err := NewUInput(src.Name+Suffix, src.ID.Bustype, src.ID.Vendor, src.ID.Product, src.ID.Version,
