@@ -132,6 +132,18 @@ fingers it reports every 20 ms for long stretches with one finger too (39 % and 
 `one_normal.1` and `one_strokes.1`), so the clue gave 8 and 4 false two-finger starts there in place of 4
 and 3, for one more tap of 18.
 
+Also tried and dropped, two clues from the last few reports. Both make the ghost-heavy recordings better and
+the diagonal fingers worse, so they move the same trade-off and do not beat it:
+
+- How many of the last 5 reports counted two fingers (a ghost lasts 1 or 2 reports, a real finger stays):
+  false two-finger starts 4 and 3 -> 3 and 1, but two-finger taps seen 15 -> 8 of 18 and stacked scroll
+  79 % -> 55 %. A tap has only 5 or 6 reports, and with diagonal fingers the count flickers like a ghost.
+- How much the pressure changes from one report to the next (two fingers press evenly): false starts
+  4 and 3 -> 1 and 2, taps the same, but stacked scroll 79 % -> 68 % and the scroll starts up to 100 ms later.
+
+Count changes, pressure zigzags and position jumps back and forth separate one finger from two by less than
+a factor of 3 per report on my recordings: too weak to try.
+
 On my recordings the filter starts no two-finger gesture in one-finger use when there are no ghosts,
 detects all two-finger swipes with the fingers side by side (median 40 ms after the touch), and ignores a
 finger in the air.
