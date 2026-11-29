@@ -16,7 +16,7 @@ button{cursor:pointer}input{width:300px}
 <p>Blue columns and orange rows = the pad's picture. Black = where they cross. Red dot = the pad's exact position. Green ring = the position the filter gives to the desktop. <span id="conn"></span></p>
 <div id="top"><canvas id="pad" width="600" height="440"></canvas>
 <div><div id="verdict">-</div><div id="info"></div>
-<p><input id="note" placeholder="what went wrong? (e.g. trembles at 45 degrees)"> <button id="save">Save the last minute of touching</button> <button id="pause">Pause</button></p><p id="saved"></p></div></div>
+<p><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p><p id="saved"></p></div></div>
 <p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed</p>
 <canvas id="c" width="1240" height="560"></canvas>
 <script>
@@ -69,7 +69,11 @@ es.onmessage=e=>{if(paused)return;const f=JSON.parse(e.data);
   if(!f.contact&&!f.out.Touch&&!f.Z&&!f.Pic){if(hist.length&&!hist[hist.length-1].gap){hist.push({gap:1});if(hist.length>N)hist.shift();dirty=true}return}
   cur=f;last=performance.now();hist.push(f);if(hist.length>N)hist.shift();dirty=true};
 document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Continue':'Pause'};
-document.getElementById('save').onclick=async()=>{const n=document.getElementById('note').value;
-  const r=await fetch('/save?note='+encodeURIComponent(n),{method:'POST'});document.getElementById('saved').textContent=await r.text();};
+// A key: the page stops where it is, asks what went wrong, and saves. The pad sends nothing while nobody touches
+// it, so what is saved is the time before the key.
+document.onkeydown=async e=>{if(e.repeat||['Shift','Control','Alt','Meta'].includes(e.key))return;e.preventDefault();
+  const was=paused;paused=true;const note=window.prompt('What went wrong? (Cancel = save nothing)');
+  if(note!==null){const r=await fetch('/save?note='+encodeURIComponent(note),{method:'POST'});document.getElementById('saved').textContent=await r.text();}
+  paused=was;dirty=true;};
 frame();
 </script></body></html>
