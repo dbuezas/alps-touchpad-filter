@@ -198,20 +198,19 @@ func (e *Estimator) at(now float64) State {
 	for len(e.contacts) > 0 {
 		c := &e.contacts[0]
 		if c.shown == 0 {
-			if e.caught { // the fingers came back while the page glided: to the desktop they never left
-				e.caught = false
-				c.shown = now
-				if !c.two { // they are taken for the two fingers of the glide until the picture says otherwise
-					c.two, e.lastTwo = true, now
+			undecided := c.open && !c.two && c.lastEv >= 0 && now-c.lastEv < e.cal.Wait
+			if now < c.start+e.cal.Wait || undecided {
+				if e.caught { // a touch stopped the glide: the page stands still, the fingers stay down
+					return State{Touch: true, Fingers: 2, X: e.out.X, Y: e.out.Y, Glide: true}
 				}
+				return State{}
+			}
+			c.shown = now
+			if e.caught { // to the desktop the fingers never left: the touch goes on from where the glide stopped,
+				// with the count of its own fingers (one finger moves the pointer, two scroll)
+				e.caught = false
 				x, y := c.motion.at(now)
 				c.off = [2]float64{e.out.X - x, e.out.Y - y}
-			} else {
-				undecided := c.open && !c.two && c.lastEv >= 0 && now-c.lastEv < e.cal.Wait
-				if now < c.start+e.cal.Wait || undecided {
-					return State{}
-				}
-				c.shown = now
 			}
 		}
 		if c.open || now < c.shown+(c.end-c.start) {
