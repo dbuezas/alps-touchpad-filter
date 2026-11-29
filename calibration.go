@@ -319,8 +319,13 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 	need(within("reports without a picture that end two fingers", float64(cal.Alone), 3, 30))
 	cal.Wait = percentile(first, 0.85) + 0.005
 	need(within("wait before a touch", cal.Wait, 0.015, 0.15))
-	if len(gaps) > 0 { // not the longest: once in a while one finger really is up for a moment
-		cal.Hold = percentile(gaps, 0.95) + 0.02
+	// Hold: the pad sends the same picture when one of two fingers lifts as when it only loses it for a while,
+	// so the two cannot be told apart. Hold covers 3 of 4 of the gaps: when a finger lifts from a scroll, the
+	// other one moves the pointer after about 0.2 s; in return a scroll falls to one finger for a moment about
+	// 3 times as often as with a hold that covers 19 of 20 gaps (0.47 s on my pad). The choice of how it feels
+	// better is mine (2026-11-29).
+	if len(gaps) > 0 {
+		cal.Hold = percentile(gaps, 0.75) + 0.02
 	}
 	need(within("time the pad loses the second finger", cal.Hold, 0.08, 1.0))
 
