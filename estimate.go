@@ -116,8 +116,10 @@ func (e *Estimator) Step(r Report) {
 	// less than one: with a picture, TouchUp is enough). It ends when the pressure stays below TouchUp for
 	// LiftTime and the picture shows no fingers: a moving finger dips for a shorter time, and with two fingers
 	// the pressure falls to 0 for a few reports while the picture still shows them. A contact that ended less
-	// than Wait ago is still the same one: any sign of a finger takes it up again, and its gap is never shown.
-	recent := was || c != nil && r.T-c.end < e.cal.Wait
+	// than LiftTime ago is still the same one: the pad blinks to nothing for a report or two in a touch. (With
+	// Wait in place of LiftTime, a second tap or a finger put down again quickly became part of the touch
+	// before: double taps were lost, and the pointer jumped back to where the finger came down again.)
+	recent := was || c != nil && r.T-c.end < LiftTime
 	press := r.Z >= e.cal.TouchUp
 	if was {
 		switch {
