@@ -14,6 +14,8 @@ import "math"
 type MotionCal struct {
 	Still1 float64    `json:"still1"` // dead zone with one finger: how far its position wanders while the finger does not move
 	Still2 float64    `json:"still2"` // the same with two fingers
+	Noise1 float64    `json:"noise1"` // noise of the exact position with one finger, in units
+	Accel1 float64    `json:"accel1"` // 0: one finger has no filter. Else a Kalman filter for one finger, with this acceleration (a choice, to try on the lab page)
 	Noise2 float64    `json:"noise2"` // noise of the exact position with two fingers, in units
 	Accel2 float64    `json:"accel2"` // how fast two fingers change their speed, in units per second squared (measured, not chosen)
 	Press2 float64    `json:"press2"` // change of the pressure from one report to the next with two fingers
@@ -70,6 +72,7 @@ type motion struct {
 	src     [2]float64 // with one finger: the pad's position, moved by shift
 	shift   [2]float64 // what is added to the pad's position so that the output stays in one piece when the count changes
 	reshift bool       // the count went to one in a report without a position: shift is taken at the next one
+	kal     bool       // with one finger and Accel1 > 0: the filter in ax has started
 	ax, was [2]axis    // with two fingers: the filter after the last report, and after the one before
 	wasT    float64    // time of the one before
 	z       int        // pressure of the last report that had pressure
@@ -107,7 +110,7 @@ func (m *motion) step(r Report, two bool) {
 			}
 			m.was, m.wasT = m.ax, r.T
 		} else {
-			m.src, m.reshift = m.out, true
+			m.src, m.reshift, m.kal = m.out, true, false
 		}
 	}
 	dt := r.T - m.t
@@ -123,7 +126,20 @@ func (m *motion) step(r Report, two bool) {
 		if m.reshift {
 			m.shift, m.reshift = [2]float64{m.out[0] - pos[0], m.out[1] - pos[1]}, false
 		}
-		m.src = [2]float64{pos[0] + m.shift[0], pos[1] + m.shift[1]}
+		p := [2]float64{pos[0] + m.shift[0], pos[1] + m.shift[1]}
+		m.src = p
+		if m.cal.Accel1 > 0 {
+			for i := range m.ax {
+				if !m.kal {
+					m.ax[i].start(p[i], m.cal.Noise1)
+				} else {
+					m.ax[i].predict(dt, m.cal.Accel1)
+					m.ax[i].update(p[i], m.cal.Noise1, math.Inf(1)) // one finger: every position is followed
+				}
+				m.src[i] = m.ax[i].x
+			}
+			m.kal = true
+		}
 		m.did, m.z = [2]string{"followed", "followed"}, r.Z
 		return
 	}

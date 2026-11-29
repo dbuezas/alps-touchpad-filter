@@ -291,6 +291,19 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 	need(within("time between reports", m.Lag2, 0.004, 0.05))
 	need(within("how fast two fingers change their speed", m.Accel2, 2000, 500000))
 
+	// The noise of one finger's position, the same way (for the Kalman filter that can be tried for one finger).
+	var d1 []float64
+	for _, e := range group2reports(one) {
+		for k := 2; k < len(e); k++ {
+			a, b, c := e[k-2], e[k-1], e[k]
+			if a.Z > 0 && b.Z > 0 && c.Z > 0 {
+				d1 = append(d1, abs(float64(a.X-2*b.X+c.X)), abs(float64(a.Y-2*b.Y+c.Y)))
+			}
+		}
+	}
+	m.Noise1 = 1.4826 * percentile(d1, 0.5) / math.Sqrt(6)
+	need(within("noise of one finger's position", m.Noise1, 0.2, 40))
+
 	// The dead zones: how far the position goes from its mean while the fingers do not move. With one finger
 	// the zone holds 95 of 100 reports: it is felt at the start of every move of the pointer, so it must be
 	// small. With two fingers it holds 99 of 100: a scroll that moves by itself is worse than one that starts
