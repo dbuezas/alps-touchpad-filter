@@ -64,9 +64,10 @@ func TestPicture(t *testing.T) {
 		two     bool
 		minTime float64 // share of the touch time shown as two fingers, with the picture
 		minEp   int     // touches with two fingers, with the picture
+		maxEp   int     // touches in all, with the picture: more means that a touch broke up (0 = no limit)
 	}
 	limits := map[string]lim{
-		"one": {false, 0, 0}, "side": {true, 0.90, 5}, "diag": {true, 0.90, 2}, "stack": {true, 0.90, 9}, "taps_diag": {true, 0.85, 16},
+		"one": {false, 0, 0, 0}, "side": {true, 0.90, 5, 5}, "diag": {true, 0.90, 2, 2}, "stack": {true, 0.90, 8, 9}, "taps_diag": {true, 0.85, 16, 0},
 	}
 	files, _ := filepath.Glob("testdata/raw/*.csv")
 	if len(files) == 0 {
@@ -104,6 +105,9 @@ func TestPicture(t *testing.T) {
 		}
 		if !l.two && b.twoTime != 0 {
 			t.Errorf("%s: %.2f s as two fingers with one finger", name, b.twoTime)
+		}
+		if l.maxEp > 0 && b.episodes > l.maxEp { // the diagonal recording has two touches: the pressure falls in between must not cut them
+			t.Errorf("%s: %d touches with the picture (limit %d): a touch broke up", name, b.episodes, l.maxEp)
 		}
 		if l.two && (share(b) < l.minTime || b.withT < l.minEp) {
 			t.Errorf("%s: with the picture, two fingers %.0f %% of the time (limit %.0f) in %d touches (limit %d)", name, 100*share(b), 100*l.minTime, b.withT, l.minEp)

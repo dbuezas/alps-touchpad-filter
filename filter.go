@@ -380,7 +380,17 @@ func (f *Filter) gate(now float64, frame bool) {
 			eff.touch, eff.t0, eff.landing, eff.landed, eff.soft, eff.below = 1, now, false, false, 0, 0
 		}
 	} else {
-		if p < c.Off {
+		if f.pc >= picWide {
+			// The picture shows two fingers, so they are on the pad whatever the pressure says. With two fingers
+			// that are not side by side, the pad's pressure falls to 0-16 for 2 or 3 reports in the middle of
+			// a touch (5 % of the reports of a diagonal scroll in testdata/raw, none with one finger). Hold
+			// still as for a lift, but the touch ends only when the picture or the pad's touch ends.
+			if p >= pUp {
+				eff.below = 0
+			} else if eff.below == 0 {
+				eff.below = now
+			}
+		} else if p < c.Off {
 			eff.touch = 0
 		} else if p < pUp {
 			if eff.below == 0 {
