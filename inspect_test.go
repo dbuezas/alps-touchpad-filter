@@ -46,7 +46,7 @@ func TestInspect(t *testing.T) {
 			out := "-"
 			if s.Touch {
 				look := e.Look()
-				out = fmt.Sprintf("%d fingers %6.0f %6.0f  step %5.0f %5.0f  from pad %5.0f %5.0f  x %-8s y %-8s", s.Fingers, s.X, s.Y, s.X-px, s.Y-py, s.X-float64(r.X), s.Y-float64(r.Y), look.Did[0], look.Did[1])
+				out = fmt.Sprintf("%d fingers %6.0f %6.0f  step %5.0f %5.0f  from pad %5.0f %5.0f  x %-8s y %-8s ev %d sum %.2f", s.Fingers, s.X, s.Y, s.X-px, s.Y-py, s.X-float64(r.X), s.Y-float64(r.Y), look.Did[0], look.Did[1], look.Evidence, look.Sum)
 			}
 			t.Logf("%7.3f  x %4d y %4d z %3d  %s  ->  %s", r.T, r.X, r.Y, r.Z, pic, out)
 		}

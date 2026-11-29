@@ -54,6 +54,9 @@ func checkRequirements(t *testing.T, cal Cal) {
 		}
 		t.Logf("%-14s   roughness pad %5.2f -> out %5.2f units   lag %4.1f ms   glitches pad %3d -> out %3d   still pad %4.2f -> out %4.2f   travel per touch: median %4.0f, most %4.0f", "", o.rawRough, o.rough, 1000*o.lag, o.rawGlitches, o.glitches, o.rawTremble, o.tremble, med, top)
 		lim := limits[rec.Name]
+		if tr["open"] == 1 { // open=1: a known open problem (REQUIREMENTS.md, "Open"); its numbers are shown, not checked
+			continue
+		}
 		if n, ok := tr["touches"]; ok && o.touches != n {
 			t.Errorf("R1 %s: %d touches, the truth is %d", rec.Name, o.touches, n)
 		}

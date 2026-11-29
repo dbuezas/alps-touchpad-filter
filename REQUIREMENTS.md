@@ -74,7 +74,16 @@ output stayed 100 units and more away after a fast move); running one report beh
 finger, calm and agile, mixed by which one predicted the report (calmer and without lag in the numbers, but
 too much machinery for what it gave).
 
-Open:
+Open (`open=1` in a recording's header: the test shows its numbers but does not check them):
+
+- R5, `lift_moves`: while one finger lifts, its pressure falls from about 108 to 75 over 3 to 10 reports, and the
+  position moves 47 units meanwhile (median of 34 lifts, 106 at most). A rule "use a position only while the
+  pressure is near the highest of the touch" cannot tell this from normal use: there the pressure is 36 below
+  its highest in 1 report of 100.
+- R3, `hover_second`: a second finger that comes near without touching makes a second blob in the picture,
+  mostly one electrode wide next to the finger, for many reports in a row: it is taken for two fingers 36 % of
+  the time. Taking only two-electrode blobs as signs halved that, but made two-finger scrolls worse (glitches
+  side 8 -> 19, diagonal 1 -> 10, and the touch started 45 ms later), so it is not in.
 
 - R2: in the touches that go from one finger to two, the first sign of the second finger came 88 ms or more
   after the first finger (measured), or went away and came back. If the second finger really lands that
