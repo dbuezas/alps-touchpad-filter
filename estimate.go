@@ -92,17 +92,20 @@ func (e *Estimator) Step(r Report) {
 	// Contact (R1, R9): the pad feels something. A contact starts with pressure; a finger that only comes
 	// near gives little, or a picture alone. Then the pressure can fall to 0 for a few reports in the middle
 	// of a two-finger touch, but the picture still shows the fingers.
-	if !(r.Z >= e.cal.TouchDown || was && (r.Z > 0 || seen)) {
+	// A contact that ended less than Wait ago is still the same one: any sign of a finger takes it up again,
+	// and its gap is never shown.
+	recent := was || c != nil && r.T-c.end < e.cal.Wait
+	if !(r.Z >= e.cal.TouchDown || recent && (r.Z > 0 || seen)) {
 		if was {
 			c.open, c.end = false, r.T
 		}
 		return
 	}
 	if !was {
-		if c != nil && r.T-c.end < e.cal.Wait {
-			c.open = true // back within Wait: the same touch, and the gap was never shown
+		if recent {
+			c.open = true
 		} else {
-			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1, motion: motion{cal: e.cal.Motion}})
+			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1, motion: motion{cal: e.cal.Motion, minZ: e.cal.TouchDown}})
 			c = &e.contacts[len(e.contacts)-1]
 			e.sum = 0
 		}
@@ -126,9 +129,7 @@ func (e *Estimator) Step(r Report) {
 	} else if c.two && r.T-e.lastTwo > e.cal.Hold {
 		c.two = false
 	}
-	if r.Z > 0 { // with pressure 0 the pad gives no position, or an old one
-		c.motion.step(r, c.two)
-	}
+	c.motion.step(r, c.two)
 }
 
 // Look is what the estimator made of the last report, for the lab page.

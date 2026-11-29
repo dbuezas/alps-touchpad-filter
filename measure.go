@@ -21,6 +21,7 @@ type outcome struct {
 	glitches            int       // R6: steps of 10 ms that differ from the step before by more than Glitch
 	rawGlitches         int       // the same in the pad's own positions
 	tremble, rawTremble float64   // R10: mean step per 10 ms while the fingers are still (the pad's position stays within Still for 0.4 s)
+	path, rawPath       float64   // how far the output and the pad's position went in all, in units (for recordings where the fingers are still)
 }
 
 // Still: the fingers do not move when the pad's position stays within this many units for 0.4 s.
@@ -72,6 +73,7 @@ func play(rec *Recording, cal Cal) outcome {
 	var o outcome
 	e := NewEstimator(cal)
 	reports := rec.Reports()
+	reports = append(reports, Report{T: reports[len(reports)-1].T + 0.01}) // the pad feels nothing: a recording can end with the fingers down
 	var prev State
 	var since float64
 	var x0, y0, far float64
@@ -102,6 +104,10 @@ func play(rec *Recording, cal Cal) outcome {
 			} else {
 				tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
 				hist, rhist = hist[:0], rhist[:0] // a hole in the pad's data: start the comparison again
+			}
+			if k := len(hist); k >= 2 {
+				o.path += abs(hist[k-1][0]-hist[k-2][0]) + abs(hist[k-1][1]-hist[k-2][1])
+				o.rawPath += abs(rhist[k-1][0]-rhist[k-2][0]) + abs(rhist[k-1][1]-rhist[k-2][1])
 			}
 			if k := len(hist); k >= 3 {
 				for d := 0; d < 2; d++ {

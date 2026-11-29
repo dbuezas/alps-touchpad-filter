@@ -18,7 +18,7 @@ button{cursor:pointer}input{width:300px}
 <div><div id="verdict">-</div><div id="info"></div>
 <p id="live"><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p>
 <p id="replay" style="display:none"><button id="play">Play</button> <button id="back">&lt;</button> <button id="fwd">&gt;</button> <input id="pos" type="range" min="0" value="0" style="width:420px"> <span id="when"></span><br>Arrow keys: one report back or on. Space: play or stop.</p><p id="saved"></p></div></div>
-<p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed</p>
+<p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed<span style="background:var(--mut)"></span>no pressure, not used</p>
 <canvas id="c" width="1240" height="560"></canvas>
 <script>
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -46,7 +46,7 @@ function drawStrip(){const w=c.width,H=c.height;g.clearRect(0,0,w,H);g.font='11p
   g.fillStyle=mut;g.fillText('columns',4,rx+10);g.fillText('rows',4,ry+10);g.fillText('pressure',4,rz+28);g.fillText('fingers shown',4,rf+14);
   g.fillText('position x did',4,rd+10);g.fillText('position y did',4,rd+24);g.fillText('x: pad and output',4,px+PH/2-4);g.fillText('(+-60 units)',4,px+PH/2+10);g.fillText('y: pad and output',4,py+PH/2-4);g.fillText('(+-60 units)',4,py+PH/2+10);
   for(const y of [px,px+PH/2,px+PH,py,py+PH/2,py+PH]){g.strokeStyle=gr;g.beginPath();g.moveTo(LEFT,y+.5);g.lineTo(w,y+.5);g.stroke();}
-  const col={followed:ok,jump:bad,between:warn};let cx=null,cy=null;
+  const col={followed:ok,jump:bad,between:warn,'no pressure':mut};let cx=null,cy=null;
   const live=hist.filter(f=>!f.gap&&f.Z>0);if(live.length){const l=live[live.length-1];cx=l.X;cy=l.Y;}
   let pr=null,po=null;
   hist.forEach((f,i)=>{const x=LEFT+(N-hist.length+i)*W;

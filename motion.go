@@ -68,18 +68,32 @@ type motion struct {
 	moving  bool
 	two     bool
 	out     [2]float64 // what at gave last with two fingers: it moves only when the position leaves it by more than Still
-	did     [2]string  // what the last report's position did, per axis: followed, jump (too far to be the finger), between (two blobs)
+	did     [2]string  // what the last report's position did, per axis: followed, jump (too far to be the finger), between (two blobs), no pressure
+	minZ    int        // the pressure a position needs: the one at which a touch can start
 	weight  float64    // how many times less than normal the last position counted, because the pressure changed
 }
 
-// step takes one report with a position.
+// hold: this report says nothing about where the finger is on this axis. The position stays, and the speed is
+// not known any more. (Going on with the old speed made the output run off the pad, when the pad gave no
+// usable position for a while: recording drift45.)
+func (a *axis) hold() {
+	a.v, a.pxv, a.pvv = 0, 0, 1e6
+}
+
+// step takes one report.
 func (m *motion) step(r Report, two bool) {
 	pos := [2]float64{float64(r.X), float64(r.Y)}
 	noise, press, accel := m.cal.Noise1, m.cal.Press1, m.cal.Accel1
 	if two {
 		noise, press, accel = m.cal.Noise2, m.cal.Press2, m.cal.Accel2
 	}
+	// A position needs pressure. With two fingers the pad's pressure falls to almost nothing in some reports,
+	// and the position of such a report is somewhere between the fingers.
+	pressed := r.Z >= m.minZ
 	if !m.moving {
+		if !pressed {
+			return
+		}
 		for i := range m.ax {
 			m.ax[i].start(pos[i], noise)
 		}
@@ -96,27 +110,36 @@ func (m *motion) step(r Report, two bool) {
 		m.two = two
 	}
 	m.was, m.wasT = m.ax, m.t
+	dt := r.T - m.t
+	m.t = r.T
+	if !pressed {
+		for i := range m.ax {
+			m.ax[i].hold()
+			m.did[i] = "no pressure"
+		}
+		return
+	}
 	// While the pressure changes fast, a finger lands or lifts, and the position moves without the finger
-	// moving (R5): such a position counts less, by how unusual the change of the pressure is.
+	// moving (R5): such a position counts less, by how unusual the change of the pressure is (against the
+	// last report that had pressure).
 	dz := float64(r.Z-m.z) / press
 	m.weight = math.Sqrt(1 + dz*dz*dz*dz)
-	noise *= m.weight
+	m.z = r.Z
 	bits := [2]int{r.ColBits, r.RowBits}
 	for i := range m.ax {
-		m.ax[i].predict(r.T-m.t, accel)
 		// With a picture, the exact position is a finger's only when it sits on a blob of that axis (R6).
-		// Between two blobs it is on its way from one finger to the other.
-		if !r.Pic || m.onBlob(i, pos[i], bits[i]) {
-			m.did[i] = "jump"
-			if m.ax[i].update(pos[i], noise, m.cal.Jump) {
-				m.did[i] = "followed"
-			}
-		} else {
-			m.ax[i].off = m.ax[i].x - pos[i] // when it is back on a finger, the output goes on from here
+		// Between two blobs it is on its way from one finger to the other, or a mix of both.
+		if r.Pic && !m.onBlob(i, pos[i], bits[i]) {
+			m.ax[i].hold()
 			m.did[i] = "between"
+			continue
+		}
+		m.ax[i].predict(dt, accel)
+		m.did[i] = "jump"
+		if m.ax[i].update(pos[i], m.weight*noise, m.cal.Jump) {
+			m.did[i] = "followed"
 		}
 	}
-	m.t, m.z = r.T, r.Z
 }
 
 func (m *motion) onBlob(i int, pos float64, bits int) bool {
@@ -131,7 +154,7 @@ func (m *motion) onBlob(i int, pos float64, bits int) bool {
 
 // at gives the position for the time now. The output runs a little behind the pad, so most of the time it is
 // a point between the last two reports: on the curve that has the filter's position and speed at both (R10).
-// Past the last report it goes on with the last speed.
+// Past the last report it goes on with the last speed, until the next report is due.
 //
 // With two fingers, still is still (R13): the pad's position wanders while the fingers do not move, and the
 // desktop would scroll with it. So the output stays where it is until the position is more than Still away,
@@ -145,7 +168,7 @@ func (m *motion) at(now float64) (x, y float64) {
 			u := max(0, (t-m.wasT)/h)
 			p[i] = (2*u*u*u-3*u*u+1)*a.x + (u*u*u-2*u*u+u)*h*a.v + (-2*u*u*u+3*u*u)*b.x + (u*u*u-u*u)*h*b.v
 		} else {
-			p[i] = b.x + b.v*(t-m.t)
+			p[i] = b.x + b.v*min(t-m.t, m.lag) // never further than to where the next report is due
 		}
 		if m.two {
 			m.out[i] = min(max(m.out[i], p[i]-m.cal.Still), p[i]+m.cal.Still)

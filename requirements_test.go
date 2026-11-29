@@ -18,9 +18,13 @@ var testCal = func() Cal {
 // limits: the requirements are not met in full on every recording. These are the misses of today, so the test
 // fails when one gets worse. REQUIREMENTS.md says why each one is there.
 var limits = map[string]struct{ lateTwo, lostTaps, glitches int }{
-	"diag": {1, 0, 1}, "side": {2, 0, 2}, "stack": {2, 0, 11}, "ghosts_two": {1, 0, 0}, "hscroll": {2, 0, 0}, "one": {0, 0, 2},
-	"taps_diag": {0, 1, 0}, "taps_side_two": {0, 2, 0},
+	"diag": {1, 0, 0}, "side": {2, 0, 1}, "stack": {2, 0, 2}, "ghosts_two": {1, 0, 0}, "hscroll": {2, 0, 0}, "one": {0, 0, 2},
+	"taps_diag": {0, 1, 0}, "taps_side_two": {0, 2, 0}, "drift45": {0, 0, 1},
 }
+
+// StillPath: R13 is not met on drift45: with the fingers still the pad's position goes 5483 units in 14 s and the
+// output 1559. This is the miss of today, in units per second of touch.
+const StillPath = 115.0
 
 func TestRequirements(t *testing.T) { checkRequirements(t, testCal) }
 
@@ -67,6 +71,12 @@ func checkRequirements(t *testing.T, cal Cal) {
 		}
 		if o.glitches > lim.glitches || o.glitches > o.rawGlitches && o.rawGlitches > 0 {
 			t.Errorf("R6 %s: %d glitches (limit %d; the pad itself has %d)", rec.Name, o.glitches, lim.glitches, o.rawGlitches)
+		}
+		if tr["still"] == 1 {
+			t.Logf("%-14s   R13: the fingers are still for %.1f s: the pad's position goes %.0f units in all, the output %.0f", "", o.touchTime, o.rawPath, o.path)
+			if o.path > StillPath*o.touchTime {
+				t.Errorf("R13 %s: with the fingers still the output goes %.0f units in %.1f s (limit %.0f per second)", rec.Name, o.path, o.touchTime, StillPath)
+			}
 		}
 		if o.rawTremble > 0 && o.tremble > 0.3 {
 			t.Errorf("R13 %s: with the fingers still the output moves %.2f units per 10 ms (limit 0.3; the pad moves %.2f)", rec.Name, o.tremble, o.rawTremble)
