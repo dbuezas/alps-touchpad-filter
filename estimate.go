@@ -49,6 +49,7 @@ type contact struct {
 	below      float64 // since when the pressure is below TouchUp (0 = it is not)
 	reports    int     // reports in it, and how many of them showed a sign of a second finger
 	signs      int
+	strong     int        // ... and a strong sign
 	glided     bool       // the glide after it was decided
 	glide      *glide     // its glide, while it goes
 	off        [2]float64 // added to its positions: a touch that stopped a glide goes on from where the glide was
@@ -158,6 +159,9 @@ func (e *Estimator) Step(r Report) {
 		c.lastEv = r.T
 		c.signs++
 	}
+	if ev == 2 {
+		c.strong++
+	}
 	// Back to one finger: the pad loses the second finger for up to Hold seconds while it still sends a picture,
 	// but when it sends none for Alone reports in a row it feels one contact only: a finger was lifted.
 	if r.Z > 0 && !r.Pic {
@@ -192,12 +196,15 @@ func (e *Estimator) Look() Look {
 	return l
 }
 
-// twoTap (R4): a tap is too short for signs in a row, so it is judged as a whole when it is over: a sign of a
-// second finger in at least half of its reports makes it a two-finger tap. The virtual pad shows it with two
-// fingers for its last TapCount seconds, and the desktop counts the most fingers of a tap. (A ghost lasts 1 or
-// 2 reports; a one-finger tap mostly has no picture at all.)
+// twoTap (R4): a tap is too short for signs in a row, so it is judged as a whole when it is over. It is a
+// two-finger tap with a strong sign of a second finger in any report (two blobs, or one too wide for a finger:
+// a ghost is one electrode wide), or with a sign in at least half of its reports. The two fingers of a tap
+// seldom land at the same time: the second one is often seen only in the last report or two. The virtual pad
+// shows the tap with two fingers for its last TapCount seconds, and the desktop counts the most fingers of a
+// tap.
 func (c *contact) twoTap(now float64) bool {
-	return !c.open && c.end-c.start < TapTime && c.signs >= 2 && 2*c.signs >= c.reports && now >= c.shown+(c.end-c.start)-TapCount
+	two := c.strong >= 1 || c.signs >= 2 && 2*c.signs >= c.reports
+	return two && !c.open && c.end-c.start < TapTime && now >= c.shown+(c.end-c.start)-TapCount
 }
 
 // TapCount: how long a tap shows its final count before it ends.
