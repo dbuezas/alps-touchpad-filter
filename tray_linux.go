@@ -1,5 +1,5 @@
 // The tray icon: "tpfilter tray", started with the desktop as the logged-in user. Its menu switches the filter
-// between its modes, starts the calibration and opens the report. It talks to the desktop's tray over D-Bus
+// on and off, and multitouch on and off, starts the calibration and opens the report. It talks to the desktop's tray over D-Bus
 // (StatusNotifierItem), so it needs no GTK.
 package main
 
@@ -17,12 +17,6 @@ import (
 
 	"fyne.io/systray"
 )
-
-var modeLabels = map[string]string{
-	"on":     "Filter on, with two-finger scrolling",
-	"single": "Filter on, one finger only (nothing can scroll by mistake)",
-	"off":    "Filter off (the touchpad as it is when the filter is not installed)",
-}
 
 // padIcon draws a small touchpad: a rounded frame with two buttons at the bottom. slash = the filter does
 // nothing now; dim = the filter is not running.
@@ -104,10 +98,8 @@ func trayReady() {
 	pad := systray.AddMenuItem("", "")
 	pad.Disable()
 	systray.AddSeparator()
-	items := map[string]*systray.MenuItem{}
-	for _, m := range Modes {
-		items[m] = systray.AddMenuItemCheckbox(modeLabels[m], "", false)
-	}
+	filter := systray.AddMenuItemCheckbox("Filter", "", false)
+	multi := systray.AddMenuItemCheckbox("Multitouch", "", false)
 	systray.AddSeparator()
 	calibrate := systray.AddMenuItem("Calibrate the touchpad ... (about 4 minutes)", "")
 	report := systray.AddMenuItem("Show the calibration report", "")
@@ -119,11 +111,13 @@ func trayReady() {
 	shown := "?" // what the icon shows now, so that nothing is redrawn when nothing changed
 	refresh := func() {
 		st := filterState()
-		mode, _ := st["mode"].(string)
+		var sw Switches
+		sw.Filter, _ = st["filter"].(bool)
+		sw.Multitouch, _ = st["multitouch"].(bool)
 		name, _ := st["pad"].(string)
 		own, _ := st["own_calibration"].(bool)
 		_, err := os.Stat(ReportPath)
-		key := mode + "|" + name + "|" + map[bool]string{true: "own", false: ""}[own] + map[bool]string{true: "|report", false: ""}[err == nil]
+		key := sw.String() + "|" + name + "|" + map[bool]string{true: "own", false: ""}[own] + map[bool]string{true: "|report", false: ""}[err == nil]
 		if st == nil {
 			key = "down"
 		}
@@ -138,7 +132,7 @@ func trayReady() {
 			head.SetTitle("Touchpad filter: NOT running")
 			pad.Hide()
 		default:
-			if mode == "off" {
+			if !sw.Filter {
 				systray.SetIcon(icons["off"])
 			} else {
 				systray.SetIcon(icons["on"])
@@ -149,20 +143,26 @@ func trayReady() {
 			}
 			pad.SetTitle(name)
 			pad.Show()
-			tip = "Touchpad filter: " + modeLabels[mode]
+			tip = "Touchpad: " + sw.String()
 		}
 		systray.SetTooltip(tip)
 		systray.SetTitle("Touchpad filter")
-		for m, it := range items {
-			if m == mode {
-				it.Check()
+		o := map[bool]string{true: "on", false: "off"}
+		for _, x := range []struct {
+			it   *systray.MenuItem
+			name string
+			on   bool
+		}{{filter, "Filter", sw.Filter}, {multi, "Multitouch", sw.Multitouch}} {
+			x.it.SetTitle(x.name + ": " + o[x.on])
+			if x.on {
+				x.it.Check()
 			} else {
-				it.Uncheck()
+				x.it.Uncheck()
 			}
 			if st == nil {
-				it.Disable()
+				x.it.Disable()
 			} else {
-				it.Enable()
+				x.it.Enable()
 			}
 		}
 		if err == nil {
@@ -179,19 +179,20 @@ func trayReady() {
 	refresh()
 
 	clicked := make(chan string, 4)
-	for m, it := range items {
-		go func(m string, it *systray.MenuItem) {
+	for name, it := range map[string]*systray.MenuItem{"filter": filter, "multitouch": multi} {
+		go func(name string, it *systray.MenuItem) {
 			for range it.ClickedCh {
-				clicked <- m
+				clicked <- name
 			}
-		}(m, it)
+		}(name, it)
 	}
 	go func() {
 		tick := time.NewTicker(3 * time.Second)
 		for {
 			select {
-			case m := <-clicked:
-				modeCommand([]string{m})
+			case name := <-clicked: // the switch goes to the other side
+				on, _ := filterState()[name].(bool)
+				switchCommand([]string{name, map[bool]string{true: "off", false: "on"}[on]})
 				time.Sleep(300 * time.Millisecond)
 				shown = "?" // the click changed the check mark: draw it again from the real state
 				refresh()
