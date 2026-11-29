@@ -179,7 +179,7 @@ func runRawPad(src *InputDevice, cal Cal, lab *Lab) error {
 			return err
 		case mc := <-tune:
 			est.cal.Motion = mc
-			log.Printf("lab: dead zone now %.3g units with one finger, %.3g with two; one-finger Kalman accel %.6g (0 = off) (from the next touch)", mc.Still1, mc.Still2, mc.Accel1)
+			log.Printf("lab: dead zone now %.3g units with one finger, %.3g with two (from the next touch)", mc.Still1, mc.Still2)
 		case evs := <-kernel:
 			for _, ev := range evs {
 				if ev.Type == EV_KEY && ev.Code == BTN_TOUCH {

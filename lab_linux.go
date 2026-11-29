@@ -99,7 +99,7 @@ func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
 		if q.Get("reset") != "" {
 			l.motion = l.first
 		}
-		for name, v := range map[string]*float64{"still1": &l.motion.Still1, "still2": &l.motion.Still2, "accel1": &l.motion.Accel1} {
+		for name, v := range map[string]*float64{"still1": &l.motion.Still1, "still2": &l.motion.Still2} {
 			if f, err := strconv.ParseFloat(q.Get(name), 64); err == nil && f >= 0 {
 				*v = f
 			}
@@ -109,7 +109,7 @@ func (l *Lab) tune(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]float64{"still1": l.motion.Still1, "still2": l.motion.Still2, "accel1": l.motion.Accel1})
+	json.NewEncoder(w).Encode(map[string]float64{"still1": l.motion.Still1, "still2": l.motion.Still2})
 }
 
 // Packet keeps a packet for "save". A nil Lab does nothing.
