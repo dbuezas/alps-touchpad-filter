@@ -128,6 +128,9 @@ func (e *Estimator) Step(r Report) {
 	}
 }
 
+// Busy says if the virtual pad has something to show now or soon: then At wants a call every 10 ms.
+func (e *Estimator) Busy() bool { return len(e.contacts) > 0 }
+
 // At gives the state of the virtual pad for the time now.
 //
 // The virtual pad shows each contact Wait seconds late (R2, R1, R9). In that time a second finger that lands

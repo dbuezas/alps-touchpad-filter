@@ -120,6 +120,8 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(os.Args[2]), f.Totals)
 			}
 		}
+	case "run2": // the new filter, from the pad's raw bytes; it takes the place of "run" when it is ready
+		err = runRaw()
 	case "calibrate":
 		err = calibrateCommand(os.Args[2:])
 	case "version":

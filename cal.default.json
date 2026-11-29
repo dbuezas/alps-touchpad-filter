@@ -1,0 +1,24 @@
+{
+ "touch_down": 30,
+ "one_x": 3,
+ "one_y": 4,
+ "max_x": 4,
+ "max_y": 5,
+ "strong": 2,
+ "weak": 6,
+ "hold": 0.45,
+ "wait": 0.045,
+ "motion": {
+  "noise1": 1.8,
+  "noise2": 5,
+  "accel": 50000,
+  "press1": 3,
+  "press2": 15,
+  "jump": 5,
+  "pitch": [123, -125],
+  "first": [100, 1340],
+  "margin": 1,
+  "lag1": 0.01,
+  "lag2": 0.02
+ }
+}
