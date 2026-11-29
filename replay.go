@@ -86,6 +86,10 @@ func replayClock(path string, cal *Calibration, sink Sink, clockp *float64) (*Fi
 	if len(evs) == 0 {
 		return nil, fmt.Errorf("%s has no events", path)
 	}
+	return replayEvents(evs, cal, sink, clockp), nil
+}
+
+func replayEvents(evs []recEvent, cal *Calibration, sink Sink, clockp *float64) *Filter {
 	t0 := evs[0].t
 	type batch struct {
 		t   float64
@@ -124,5 +128,5 @@ func replayClock(path string, cal *Calibration, sink Sink, clockp *float64) (*Fi
 			}
 		}
 	}
-	return f, nil
+	return f
 }

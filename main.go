@@ -54,6 +54,13 @@ func loadCalibration(path string) (*Calibration, string, error) {
 	if len(h.Count) != 3 || len(h.Slot) != 4 || len(h.Pb) == 0 || len(h.Pb) != len(h.Press) {
 		return nil, "", fmt.Errorf("%s: not a calibration file of this version", from)
 	}
+	if cal.Picture == nil || len(cal.Picture.W) != picClasses { // the learning step does not make this part yet
+		def := &Calibration{}
+		if err := json.Unmarshal(defaultCalibration, def); err != nil || def.Picture == nil || len(def.Picture.W) != picClasses {
+			return nil, "", fmt.Errorf("built-in calibration has no picture part")
+		}
+		cal.Picture = def.Picture
+	}
 	return cal, from, nil
 }
 
@@ -120,6 +127,11 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(os.Args[2]), f.Totals)
 			}
 		}
+	case "rawconvert": // for developers: a log of the pad's raw bytes -> a recording with pictures
+		if len(os.Args) < 3 {
+			usage()
+		}
+		err = rawConvert(os.Args[2], os.Stdout)
 	case "calibrate":
 		err = calibrateCommand(os.Args[2:])
 	case "version":

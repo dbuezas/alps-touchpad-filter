@@ -102,6 +102,7 @@ type Calibration struct {
 		Press []float64 `json:"press"`
 		Slot  []float64 `json:"slot"`
 	} `json:"hmm"`
+	Picture *PictureCal `json:"picture,omitempty"` // only used when the raw reader gives pictures (picture.go)
 }
 
 type twoState struct {
@@ -150,7 +151,10 @@ type Filter struct {
 		s1x, s1y        int
 		s1has, s1new    bool
 		bl, br, bm      int
+		picKnown, pic   bool // this report came with picture events; the pad sent a picture
+		xm, ym          int
 	}
+	pc   int      // what the picture of this report says (picNo ... picSplit), or -1 without picture events
 	sent struct { // what the virtual pad shows now
 		x, y, p     int
 		hasXY, hasP bool
@@ -243,6 +247,7 @@ func NewFilter(cal *Calibration, ax, ay, ap AbsInfo, clickpad bool, out Sink) *F
 	f.hm.lp = HMM_LP0
 	f.eff.landed = true
 	f.toolOn = map[uint16]int32{}
+	f.pc = -1
 	f.Stats = map[string]int{}
 	f.Totals = map[string]int{}
 	return f
@@ -288,9 +293,24 @@ func (f *Filter) Feed(ev Event, now float64) {
 		case BTN_MIDDLE:
 			f.st.bm = int(ev.Value)
 		}
+	case EV_PICTURE:
+		switch ev.Code {
+		case PIC_NONE:
+			f.st.picKnown, f.st.pic, f.st.xm, f.st.ym = true, false, 0, 0
+		case PIC_X:
+			f.st.picKnown, f.st.pic, f.st.xm = true, true, int(ev.Value)
+		case PIC_Y:
+			f.st.picKnown, f.st.pic, f.st.ym = true, true, int(ev.Value)
+		}
 	case EV_SYN:
 		if ev.Code == 0 {
 			f.Stats["frames"]++
+			f.pc = -1
+			if f.st.picKnown && f.cal.Picture != nil {
+				f.pc = f.cal.Picture.class(f.st.pic, f.st.xm, f.st.ym)
+				f.Stats["pictures"]++
+			}
+			f.st.picKnown = false // a report without picture events (the raw reader stopped) uses the kernel's count again
 			f.Emit(now, true)
 		}
 	}
@@ -323,7 +343,7 @@ var VirtualKeys = []uint16{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_TOUCH, BTN_TOOL_
 func (f *Filter) gate(now float64, frame bool) {
 	c := &f.cal.Press
 	st, eff := &f.st, &f.eff
-	many := f.toolOn[BTN_TOOL_DOUBLETAP] != 0 || f.toolOn[BTN_TOOL_TRIPLETAP] != 0 || f.toolOn[BTN_TOOL_QUADTAP] != 0
+	many := f.toolOn[BTN_TOOL_DOUBLETAP] != 0 || f.toolOn[BTN_TOOL_TRIPLETAP] != 0 || f.toolOn[BTN_TOOL_QUADTAP] != 0 || f.pc >= picWide
 	// The pad itself counts two fingers: use the lighter two-finger numbers. Two fingers that are not exactly
 	// side by side give LESS pressure than one finger on my pad (about 104 against 118), so with the
 	// one-finger numbers their touch would start late, break up, or never start.
@@ -419,7 +439,7 @@ func (f *Filter) hmmFrame(now float64) {
 	if rawc == 0 {
 		rawc = 1
 	}
-	if rawc >= 2 {
+	if rawc >= 2 || f.pc >= picWide {
 		hm.seen2 = now
 	}
 	if rawc >= 2 && sent.n == 1 {
@@ -451,7 +471,14 @@ func (f *Filter) hmmFrame(now float64) {
 	if ci > 3 {
 		ci = 3
 	}
-	lp := math.Log(pr/(1-pr)) + f.cal.Hmm.Count[ci-1] + f.cal.Hmm.Press[band] + f.cal.Hmm.Slot[slot]
+	lp := math.Log(pr/(1-pr)) + f.cal.Hmm.Press[band]
+	if f.pc >= 0 {
+		// The picture replaces the pad's count and the second-finger position: both are made from it, and the
+		// count flickers between one and two while the picture stays the same.
+		lp += f.cal.Picture.W[f.pc]
+	} else {
+		lp += f.cal.Hmm.Count[ci-1] + f.cal.Hmm.Slot[slot]
+	}
 	hm.lp = math.Max(-12, math.Min(12, lp))
 }
 
