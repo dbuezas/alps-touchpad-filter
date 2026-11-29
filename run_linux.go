@@ -2,8 +2,6 @@
 package main
 
 import (
-	_ "embed"
-	"encoding/json"
 	"errors"
 	"log"
 	"math"
@@ -12,9 +10,6 @@ import (
 	"syscall"
 	"time"
 )
-
-//go:embed cal.default.json
-var defaultCal []byte // the numbers of my pad, until the calibration has measured this one
 
 // virtualPad writes the estimator's state to the desktop, changes only.
 type virtualPad struct {
@@ -59,8 +54,8 @@ func (p *virtualPad) show(s State, buttons [3]bool) {
 
 func runRaw() error {
 	log.SetFlags(0)
-	var cal Cal
-	if err := json.Unmarshal(defaultCal, &cal); err != nil {
+	cal, err := DefaultCal()
+	if err != nil {
 		return err
 	}
 	log.Printf("tpfilter %s, from the pad's raw bytes", version)

@@ -24,33 +24,46 @@ are limits in the test (`limits` in `requirements_test.go`), so the test fails w
 
 ## State
 
-The new estimator (`pad.go`, `estimate.go`, `motion.go`) works from the pad's packets only: contact, finger
-count, start of a touch, and the position with a Kalman filter per axis. Not there yet: the running program
-on raw bytes (R7), the calibration that measures the numbers (R11; they are set by hand in the test now), and
-the tuning of the position filter. The old filter (`filter.go` and what belongs to it) goes when the new one
-runs.
+The new filter works from the pad's packets only: `pad.go` (packets), `estimate.go` (contact, finger count,
+start of a touch), `motion.go` (position, a Kalman filter per axis), `tap_linux.go` and `run_linux.go` (the
+running program, `tpfilter run2`), `calibration.go` (measures every number from recordings and refuses wrong
+ones), `measure.go` (the numbers of this table). `cal.default.json` is what the calibration learns from
+`recordings/`; a test keeps it so.
 
-| Recording | Truth | R1 touches | R2 "one, then two" | R3 with two | R4 taps | R6 glitches, pad -> out | R10 lag |
-|---|---|---|---|---|---|---|---|
-| `diag` | 2 two-finger touches | 2 | 1 | | | 7 -> 2 | 18 ms |
-| `side` | two-finger scroll, some lifts | 7 | 2 | | | 11 -> 3 | 30 ms |
-| `stack` | two-finger scroll, some lifts | 22 | 3 | | | 48 -> 17 | 26 ms |
-| `ghosts_two` | 1 two-finger touch | 1 | 1 | | | 0 -> 0 | 18 ms |
-| `one` | one finger | 13 | | 0 | | 0 -> 1 | 10 ms |
-| `ghosts_one` | one finger, with ghosts | 1 | | 0 | | 0 -> 0 | 10 ms |
-| `taps_diag` | 20 two-finger taps | 20 | 0 | | 20 of 20 | | |
-| `taps_side_two` | 10 two-finger taps | 10 | 0 | | 8 of 10 | | |
-| `taps_side_one` | 10 one-finger taps | 10 | | 0 | 10 of 10 | | |
+Not there yet: the guided recording for the calibration (the tasks on the screen, each one twice), a recording
+of a finger near the pad (for the pressure at which a touch starts; that number is set by hand), modes and
+tray for the new program, momentum after a swipe (not a requirement so far). The old filter (`filter.go` and
+what belongs to it) goes when the new program has all of that.
 
-A glitch is a step of 10 ms that differs from the step before by more than 60 units.
+With the learned numbers:
+
+| Recording | Truth | R1 touches | R2 "one, then two" | R3 with two | R4 taps | R6 glitches, pad -> out | R10 lag | R10 roughness, pad -> out |
+|---|---|---|---|---|---|---|---|---|
+| `diag` | 2 two-finger touches | 2 | 1 | | | 7 -> 0 | 29 ms | 9.0 -> 6.0 |
+| `side` | two-finger scroll, some lifts | 7 | 2 | | | 11 -> 0 | 34 ms | 8.6 -> 5.6 |
+| `stack` | two-finger scroll, some lifts | 22 | 2 | | | 48 -> 0 | 23 ms | 23.9 -> 7.8 |
+| `hscroll` | 15 two-finger swipes | 15 | 2 | | | 9 -> 0 | 26 ms | 16.1 -> 7.1 |
+| `tremble45` | scroll at 45 degrees, fingers still in between | 4 | 0 | | | 3 -> 0 | 6 ms | 6.9 -> 2.4 |
+| `ghosts_two` | 1 two-finger touch | 1 | 1 | | | 0 -> 0 | 37 ms | 2.6 -> 2.2 |
+| `one` | one finger | 13 | | 0 | | 0 -> 2 | 14 ms | 7.3 -> 7.8 |
+| `ghosts_one` | one finger, with ghosts | 1 | | 0 | | 0 -> 0 | 9 ms | 5.3 -> 4.8 |
+| `taps_diag` | 20 two-finger taps | 20 | 0 | | 19 of 20 | | | |
+| `taps_side_two` | 10 two-finger taps | 10 | 0 | | 8 of 10 | | | |
+| `taps_side_one` | 10 one-finger taps | 10 | | 0 | 10 of 10 | | | |
+
+A glitch is a step of 10 ms that differs from the step before by more than 60 units. Roughness is the mean
+change of the step per 10 ms. While the fingers are still at 45 degrees (`tremble45`) the position moves
+3.65 units per 10 ms on the pad and 1.42 in the output. Inside a tap the position moves 26 units (median,
+one finger; 40 at most), 15 with two fingers side by side.
 
 Open:
 
-- R2: in the 7 touches that go from one finger to two, the first sign of the second finger came 88 ms or more
+- R2: in the touches that go from one finger to two, the first sign of the second finger came 88 ms or more
   after the first finger (measured), or went away and came back. If the second finger really lands that
   late, "one, then two" is what happened.
-- R4 against R3: in 2 side taps the second finger is one electrode wide for the whole tap. That is what a
-  ghost looks like.
-- R5: in the one-finger taps the position still moves up to 49 units inside a tap (median 32).
-- R10: with one finger the output is not smoother than the pad yet (the pad's noise is under 2 units there);
-  with two fingers it is (stacked: 24 -> 14 units).
+- R4 against R3: one finger once made a blob 6 rows wide, so one blob counts as two fingers only above that:
+  1 diagonal tap is lost. In 2 side taps the second finger is one electrode wide for the whole tap, which is
+  what a ghost looks like.
+- R6, R10: with one finger the output is not smoother than the pad (its noise is under 2 units there), and
+  makes 2 glitches the pad does not have.
+- R5 has no test of its own yet (only the move inside a tap).
