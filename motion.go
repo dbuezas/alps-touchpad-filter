@@ -6,9 +6,15 @@ import "math"
 
 // MotionCal: the numbers of the Kalman filter. The calibration measures them.
 type MotionCal struct {
-	Noise1 float64    `json:"noise1"` // noise of the exact position with one finger, in units
-	Noise2 float64    `json:"noise2"` // the same with two fingers
-	Accel  float64    `json:"accel"`  // how fast a finger changes its speed, in units per second squared
+	Noise1 float64 `json:"noise1"` // noise of the exact position with one finger, in units
+	Noise2 float64 `json:"noise2"` // the same with two fingers
+	// How fast a finger changes its speed, in units per second squared: Rest for a finger that is still, and
+	// Rest + Gain * speed for one that moves. A finger at rest changes nothing, so its position can be smoothed
+	// hard; a fast finger must be followed at once.
+	Rest1  float64    `json:"rest1"` // one finger
+	Gain1  float64    `json:"gain1"`
+	Rest2  float64    `json:"rest2"` // two fingers
+	Gain2  float64    `json:"gain2"`
 	Press1 float64    `json:"press1"` // change of the pressure from one report to the next while one finger rests
 	Press2 float64    `json:"press2"` // the same with two fingers: their pressure is much less steady
 	Jump   float64    `json:"jump"`   // a step this many times larger than expected is not the finger moving
@@ -68,9 +74,9 @@ type motion struct {
 // step takes one report with a position.
 func (m *motion) step(r Report, two bool) {
 	pos := [2]float64{float64(r.X), float64(r.Y)}
-	noise, press := m.cal.Noise1, m.cal.Press1
+	noise, press, rest, gain := m.cal.Noise1, m.cal.Press1, m.cal.Rest1, m.cal.Gain1
 	if two {
-		noise, press = m.cal.Noise2, m.cal.Press2
+		noise, press, rest, gain = m.cal.Noise2, m.cal.Press2, m.cal.Rest2, m.cal.Gain2
 	}
 	if !m.moving {
 		for i := range m.ax {
@@ -88,9 +94,10 @@ func (m *motion) step(r Report, two bool) {
 	// moving (R5): such a position counts less, by how unusual the change of the pressure is.
 	dz := float64(r.Z-m.z) / press
 	noise *= math.Sqrt(1 + dz*dz*dz*dz)
+	accel := rest + gain*math.Hypot(m.ax[0].v, m.ax[1].v)
 	bits := [2]int{r.ColBits, r.RowBits}
 	for i := range m.ax {
-		m.ax[i].predict(r.T-m.t, m.cal.Accel)
+		m.ax[i].predict(r.T-m.t, accel)
 		// With a picture, the exact position is a finger's only when it sits on a blob of that axis (R6).
 		// Between two blobs it is on its way from one finger to the other.
 		if !r.Pic || m.onBlob(i, pos[i], bits[i]) {

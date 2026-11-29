@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -11,28 +13,51 @@ func abs(v float64) float64 { return math.Abs(v) }
 
 // testCal: the numbers of my pad until the calibration makes them.
 var testCal = Cal{TouchDown: 30, OneX: 3, OneY: 4, MaxX: 4, MaxY: 5, Strong: 2, Weak: 6, Hold: 0.45, Wait: 0.045,
-	Motion: MotionCal{Noise1: 1.8, Noise2: 5, Accel: 50000, Press1: 3, Press2: 15, Jump: 5, Lag1: 0.01, Lag2: 0.02,
+	Motion: MotionCal{Noise1: 1.8, Noise2: 10, Rest1: 50000, Gain1: 0, Rest2: 1000, Gain2: 3, Press1: 3, Press2: 15, Jump: 5, Lag1: 0.01, Lag2: 0.02,
 		Pitch: [2]float64{123, -125}, First: [2]float64{100, 1340}, Margin: 1}}
 
 // limits: the requirements are not met in full on every recording. These are the misses of today, so the test
 // fails when one gets worse. REQUIREMENTS.md says why each one is there.
 var limits = map[string]struct{ lateTwo, lostTaps, glitches int }{
-	"diag": {1, 0, 2}, "side": {2, 0, 3}, "stack": {3, 0, 17}, "ghosts_two": {1, 0, 0}, "one": {0, 0, 1}, "taps_side_two": {0, 2, 0},
+	"diag": {1, 0, 0}, "side": {2, 0, 0}, "stack": {2, 0, 2}, "ghosts_two": {1, 0, 0}, "hscroll": {2, 0, 0}, "one": {0, 0, 1}, "taps_side_two": {0, 2, 0},
 }
 
 // outcome is what the virtual pad did during one recording.
 type outcome struct {
-	touches         int     // touches shown
-	twoTouches      int     // touches that had two fingers at some time
-	lateTwo         int     // R2: touches that started with one finger and went to two
-	taps            [3]int  // touches short enough to be a tap for the desktop, by finger count
-	touchTime       float64 // seconds
-	twoTime         float64
-	travel          []float64 // per touch: the farthest the position went from where the touch started (R5 in taps)
-	rough, rawRough float64   // R10: mean square of the change of the step, per 10 ms, output and pad
-	lag             float64   // R6, R10: seconds the output is behind the pad while it moves
-	glitches        int       // R6: steps of 10 ms that differ from the step before by more than Glitch
-	rawGlitches     int       // the same in the pad's own positions
+	touches             int     // touches shown
+	twoTouches          int     // touches that had two fingers at some time
+	lateTwo             int     // R2: touches that started with one finger and went to two
+	taps                [3]int  // touches short enough to be a tap for the desktop, by finger count
+	touchTime           float64 // seconds
+	twoTime             float64
+	travel              []float64 // per touch: the farthest the position went from where the touch started (R5 in taps)
+	rough, rawRough     float64   // R10: mean square of the change of the step, per 10 ms, output and pad
+	lag                 float64   // R6, R10: seconds the output is behind the pad while it moves
+	glitches            int       // R6: steps of 10 ms that differ from the step before by more than Glitch
+	rawGlitches         int       // the same in the pad's own positions
+	tremble, rawTremble float64   // R10: mean step per 10 ms while the fingers are still (the pad's position stays within Still for 0.4 s)
+}
+
+// Still: the fingers do not move when the pad's position stays within this many units for 0.4 s.
+const Still = 40.0
+
+// tremble adds up the steps of the output and of the pad while the fingers are still.
+func tremble(hist, rhist [][2]float64, sum, rsum, n *float64) {
+	for k := 20; k+20 < len(rhist); k++ {
+		still := true
+		for d := 0; d < 2 && still; d++ {
+			lo, hi := rhist[k][d], rhist[k][d]
+			for _, p := range rhist[k-20 : k+21] {
+				lo, hi = min(lo, p[d]), max(hi, p[d])
+			}
+			still = hi-lo <= Still
+		}
+		if still {
+			*sum += abs(hist[k][0]-hist[k-1][0]) + abs(hist[k][1]-hist[k-1][1])
+			*rsum += abs(rhist[k][0]-rhist[k-1][0]) + abs(rhist[k][1]-rhist[k-1][1])
+			*n++
+		}
+	}
 }
 
 // Glitch: a change of the step, in units per 10 ms, that a finger cannot make.
@@ -67,7 +92,7 @@ func play(rec *Recording, cal Cal) outcome {
 	var x0, y0, far float64
 	var hist [][2]float64 // output positions of this touch, one per 10 ms
 	var rhist [][2]float64
-	var lagNum, lagDen, n float64
+	var lagNum, lagDen, n, stillN float64
 	startFingers, maxFingers := 0, 0
 	end := reports[len(reports)-1].T + 2*cal.Wait + 0.05
 	i := 0
@@ -88,6 +113,7 @@ func play(rec *Recording, cal Cal) outcome {
 			if rx, ry, ok := rawAt(reports, i, now); ok && len(rhist) == len(hist)-1 {
 				rhist = append(rhist, [2]float64{rx, ry})
 			} else {
+				tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
 				hist, rhist = hist[:0], rhist[:0] // a hole in the pad's data: start the comparison again
 			}
 			if k := len(hist); k >= 3 {
@@ -129,11 +155,16 @@ func play(rec *Recording, cal Cal) outcome {
 				o.taps[maxFingers]++
 			}
 			o.travel = append(o.travel, far)
+			tremble(hist, rhist, &o.tremble, &o.rawTremble, &stillN)
+			hist, rhist = nil, nil
 		}
 		prev = s
 	}
 	if n > 0 {
 		o.rough, o.rawRough = math.Sqrt(o.rough/n), math.Sqrt(o.rawRough/n)
+	}
+	if stillN > 0 {
+		o.tremble, o.rawTremble = o.tremble/stillN, o.rawTremble/stillN
 	}
 	if lagDen > 0 {
 		o.lag = lagNum / lagDen
@@ -164,7 +195,7 @@ func TestRequirements(t *testing.T) {
 		if k := len(o.travel); k > 0 {
 			med, top = o.travel[k/2], o.travel[k-1]
 		}
-		t.Logf("%-14s   roughness pad %5.2f -> out %5.2f units   lag %4.1f ms   glitches pad %3d -> out %3d   travel per touch: median %4.0f, most %4.0f", "", o.rawRough, o.rough, 1000*o.lag, o.rawGlitches, o.glitches, med, top)
+		t.Logf("%-14s   roughness pad %5.2f -> out %5.2f units   lag %4.1f ms   glitches pad %3d -> out %3d   still pad %4.2f -> out %4.2f   travel per touch: median %4.0f, most %4.0f", "", o.rawRough, o.rough, 1000*o.lag, o.rawGlitches, o.glitches, o.rawTremble, o.tremble, med, top)
 		lim := limits[rec.Name]
 		if n, ok := tr["touches"]; ok && o.touches != n {
 			t.Errorf("R1 %s: %d touches, the truth is %d", rec.Name, o.touches, n)
@@ -187,6 +218,26 @@ func TestRequirements(t *testing.T) {
 		}
 		if lagLimit := map[int]float64{1: 0.020, 2: 0.040}[tr["fingers"]]; o.lag > lagLimit {
 			t.Errorf("R10 %s: the output is %.0f ms behind (limit %.0f)", rec.Name, 1000*o.lag, 1000*lagLimit)
+		}
+	}
+}
+
+// TestSweep shows what the numbers of the two-finger position filter do: NOISE2=10 ACCEL2=5000 go test -run TestSweep -v
+func TestSweep(t *testing.T) {
+	if os.Getenv("SWEEP") == "" {
+		t.Skip("set SWEEP=1")
+	}
+	for _, rest := range []float64{300, 600, 1000, 2000} {
+		for _, gain := range []float64{3, 5, 8, 12} {
+			cal := testCal
+			cal.Motion.Noise2, cal.Motion.Rest2, cal.Motion.Gain2 = 10, rest, gain
+			line := fmt.Sprintf("rest2 %5.0f gain2 %3.0f |", rest, gain)
+			for _, n := range []string{"tremble45", "diag", "side", "stack", "hscroll", "ghosts_two"} {
+				rec, _ := ReadRecording("recordings/" + n + ".pk")
+				o := play(rec, cal)
+				line += fmt.Sprintf(" %s still %4.2f lag %2.0f gl %2d |", n, o.tremble, 1000*o.lag, o.glitches)
+			}
+			t.Log(line)
 		}
 	}
 }

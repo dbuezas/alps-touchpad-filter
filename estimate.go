@@ -87,9 +87,10 @@ func (e *Estimator) Step(r Report) {
 	}
 	was := c != nil && c.open
 
-	// Contact (R1, R9): the pad feels something. The pressure falls to 0 for a few reports in the middle of a
-	// two-finger touch, but the picture still shows the fingers then.
-	if !(seen || r.Z > 0 && (was || r.Z >= e.cal.TouchDown)) {
+	// Contact (R1, R9): the pad feels something. A contact starts with pressure; a finger that only comes
+	// near gives little, or a picture alone. Then the pressure can fall to 0 for a few reports in the middle
+	// of a two-finger touch, but the picture still shows the fingers.
+	if !(r.Z >= e.cal.TouchDown || was && (r.Z > 0 || seen)) {
 		if was {
 			c.open, c.end = false, r.T
 		}

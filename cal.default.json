@@ -10,8 +10,11 @@
  "wait": 0.045,
  "motion": {
   "noise1": 1.8,
-  "noise2": 5,
-  "accel": 50000,
+  "noise2": 10,
+  "rest1": 50000,
+  "gain1": 0,
+  "rest2": 1000,
+  "gain2": 3,
   "press1": 3,
   "press2": 15,
   "jump": 5,
