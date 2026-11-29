@@ -21,11 +21,14 @@ Then:
 1. Log out and in again.
 2. Teach it your touchpad (about 5 minutes, with the charger plugged in): `sudo tpfilter calibrate`
 
-After the login there is a touchpad icon in the tray. Its menu switches the filter between **on**,
-**one finger only** (no two-finger scrolling, so nothing can scroll by mistake), **no filter with two-finger
-scrolling** (the pad's own data, to compare) and **off** (the touchpad as it is when the filter is not
-installed), starts the calibration, and opens the calibration report. The choice survives a restart.
-Without a tray: `tpfilter mode off` (or `on`, `single`, `raw`).
+After the login there is a touchpad icon in the tray. Its menu has two switches, starts the calibration, and
+opens the calibration report:
+
+- **Filter on/off**: off gives the pad's own data, to compare.
+- **Multitouch on/off**: off is one finger only, so nothing can scroll or right-click by mistake.
+
+Filter off and multitouch off is the touchpad as it is when the filter is not installed. The switches survive
+a restart. Without a tray: `tpfilter filter off`, `tpfilter multitouch on`; `tpfilter state` shows them.
 
 To remove it: `sudo tpfilter uninstall`. If the filter ever stops, the real touchpad works again by itself.
 

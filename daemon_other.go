@@ -22,4 +22,4 @@ func libinputCheckCommand(args []string) error {
 func trayCommand(args []string) error {
 	return errors.New("this command works on Linux only")
 }
-func modeCommand(args []string) error { return errors.New("this command works on Linux only") }
+func switchCommand(args []string) error { return errors.New("this command works on Linux only") }

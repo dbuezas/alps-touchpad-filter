@@ -1,5 +1,5 @@
 // The running filter: grab the real pad, feed the filter, write the virtual pad. Also the control socket that
-// the tray icon (and "tpfilter mode") talk to.
+// the tray icon (and "tpfilter filter|multitouch on|off") talk to.
 package main
 
 import (
@@ -16,11 +16,11 @@ import (
 
 var state = map[string]interface{}{}
 
-func writeState(mode string, kv ...interface{}) {
+func writeState(sw Switches, kv ...interface{}) {
 	for i := 0; i+1 < len(kv); i += 2 {
 		state[kv[i].(string)] = kv[i+1]
 	}
-	state["mode"] = mode
+	state["filter"], state["multitouch"] = sw.Filter, sw.Multitouch
 	b, _ := json.Marshal(state)
 	if os.WriteFile(StatePath+".tmp", b, 0o644) == nil {
 		os.Rename(StatePath+".tmp", StatePath)
@@ -34,7 +34,7 @@ func openControl() <-chan string {
 	os.Remove(CtlPath)
 	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: CtlPath, Net: "unixgram"})
 	if err != nil {
-		log.Printf("no control socket (%v): the mode cannot be changed while running", err)
+		log.Printf("no control socket (%v): the switches cannot be changed while running", err)
 		return ch
 	}
 	os.Chmod(CtlPath, 0o666)
@@ -62,19 +62,17 @@ func runDaemon(name string) error {
 		note = "  (NOT made on this pad: run the calibration)"
 	}
 	log.Printf("tpfilter %s; calibration: %s, made %s%s", version, from, cal.Made, note)
-	mode := "on"
+	sw := Switches{Filter: true, Multitouch: true}
 	var ctl <-chan string
 	if name == "" { // a filter started for one named pad (a test) takes no commands
-		if b, err := os.ReadFile(ModeFile); err == nil && isMode(strings.TrimSpace(string(b))) {
-			mode = strings.TrimSpace(string(b))
-		}
+		sw = loadSwitches()
 		ctl = openControl()
 	}
 	// Only the real filter (no pad name given) reports its state: a test instance on a fake pad (selftest,
 	// libinput-check) must not overwrite it, or the tray icon shows the test's mode instead of the real one.
 	report := name == ""
 	if report {
-		writeState(mode, "calibration", from, "own_calibration", from == OwnCalibration)
+		writeState(sw, "calibration", from, "own_calibration", from == OwnCalibration)
 	}
 	for {
 		d := FindPad(name)
@@ -83,16 +81,16 @@ func runDaemon(name string) error {
 			continue
 		}
 		if report {
-			writeState(mode, "pad", d.Name)
+			writeState(sw, "pad", d.Name)
 		}
-		err := runPad(d, cal, &mode, ctl)
+		err := runPad(d, cal, &sw, ctl)
 		d.Close()
 		log.Printf("pad went away (%v); waiting for it to come back", err)
 		time.Sleep(time.Second)
 	}
 }
 
-func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string) error {
+func runPad(src *InputDevice, cal *Calibration, sw *Switches, ctl <-chan string) error {
 	ax, e1 := src.AbsInfo(ABS_X)
 	ay, e2 := src.AbsInfo(ABS_Y)
 	ap, e3 := src.AbsInfo(ABS_PRESSURE)
@@ -115,12 +113,13 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 		}
 	}
 	defer setGrab(false)
+	mode := new(string) // what the filter does now; always sw.mode()
 	setMode := func(m string) {
 		*mode = m
 		f.Mode = m
 		setGrab(m != "off")
 	}
-	setMode(*mode)
+	setMode(sw.mode())
 
 	events := make(chan []recEvent, 16)
 	gone := make(chan error, 1)
@@ -158,13 +157,13 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 				rec.set(cmd == "record", src.Name)
 				continue
 			}
-			if isMode(cmd) && cmd != *mode {
+			if next := *sw; next.set(cmd) && next != *sw {
+				*sw = next
 				f.ReleaseAll()
-				setMode(cmd)
-				os.MkdirAll(filepath.Dir(ModeFile), 0o755)
-				os.WriteFile(ModeFile, []byte(cmd+"\n"), 0o644)
-				log.Printf("mode: %s", cmd)
-				writeState(cmd)
+				setMode(next.mode())
+				saveSwitches(next)
+				log.Printf("now %s", next)
+				writeState(next)
 			}
 		case tevs := <-events:
 			now := time.Since(start).Seconds()
@@ -216,8 +215,9 @@ func runPad(src *InputDevice, cal *Calibration, mode *string, ctl <-chan string)
 	}
 }
 
-// modeCommand: "tpfilter mode" shows what the running filter does; "tpfilter mode raw" changes it.
-func modeCommand(args []string) error {
+// switchCommand: "tpfilter state" shows what the running filter does; "tpfilter filter off", "tpfilter
+// multitouch on" change a switch; "record" and "stop" start and stop the recorder.
+func switchCommand(args []string) error {
 	if len(args) == 0 {
 		b, err := os.ReadFile(StatePath)
 		if err != nil {
@@ -226,15 +226,16 @@ func modeCommand(args []string) error {
 		fmt.Println(string(b))
 		return nil
 	}
-	if !isMode(args[0]) && args[0] != "record" && args[0] != "stop" {
-		return fmt.Errorf("unknown mode %q (use one of: %s)", args[0], strings.Join(Modes, ", "))
+	cmd := strings.Join(args, " ")
+	if !new(Switches).set(cmd) && cmd != "record" && cmd != "stop" {
+		return fmt.Errorf("%q: use filter on|off or multitouch on|off", cmd)
 	}
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: CtlPath, Net: "unixgram"})
 	if err != nil {
 		return fmt.Errorf("the filter does not answer (%v)", err)
 	}
 	defer conn.Close()
-	_, err = conn.Write([]byte(args[0]))
+	_, err = conn.Write([]byte(cmd))
 	return err
 }
 
