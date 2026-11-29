@@ -6,8 +6,10 @@ body{background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif;mar
 h1{font-size:18px;margin:0 0 4px}p{margin:4px 0;color:var(--mut)}
 #top{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin:12px 0}
 canvas{border:1px solid var(--grid);background:var(--panel);border-radius:6px;max-width:100%}
-#info{font:14px/1.6 ui-monospace,Menlo,monospace;white-space:pre;min-width:340px}
-#verdict{font:700 40px system-ui;margin:0 0 8px}
+#info{font:14px/1.6 ui-monospace,Menlo,monospace;white-space:pre;width:520px;height:13em;overflow:hidden}
+#verdict{font:700 40px system-ui;margin:0 0 8px;height:48px;white-space:nowrap}
+#saved,#t_msg{display:inline-block;min-height:1.4em}
+#top{flex-wrap:nowrap}
 button,input{font:inherit;padding:5px 10px;border:1px solid var(--grid);background:var(--panel);color:var(--fg);border-radius:6px}
 button{cursor:pointer}input{width:300px}
 .key span{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin:0 4px 0 12px;border-radius:2px}
