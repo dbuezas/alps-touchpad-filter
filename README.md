@@ -57,7 +57,8 @@ The filter grabs the real pad and offers a clean virtual pad, called "<name of t
 - **How many fingers:** a small hidden Markov model adds up three weak clues per report: the pad's own
   count (wrong about 10 % of the time), the pressure (it sits at the maximum with two fingers), and how the
   second-finger position moves (a ghost jumps far, a real finger moves in small steps). It decides
-  "two fingers" in about 40 ms.
+  "two fingers" in about 40 ms. It reads every report from the first contact, also the ones before the
+  pressure is high enough for a touch: a two-finger tap has only 5 or 6 reports in all.
 - **Touch from pressure:** a touch starts just above what a near finger ever reaches, and ends when the
   pressure stays low for 60 ms (a moving finger dips for a shorter time).
 - **Hold still** while a finger lands or lifts (pressure changing fast), and while two fingers become one.
@@ -119,6 +120,7 @@ gives one static program. GitHub builds it on every push; a tag `v*` makes a rel
 | `install_linux.go` | `tpfilter install` / `uninstall`: the service, the Xorg settings and the tray autostart are inside the program. |
 | `replay.go`, `filter_test.go` | Run the filter on every recording in `captures/` with a fake clock, on any OS: `go test`, or `go run . replay captures/two_slow.csv`. The test compares with the known output (`testdata/golden.sha256`). |
 | `calibrate_test.go` | The learning step must give the known calibration (`testdata/calibration.golden.json`) from `captures/`. |
+| `trace_test.go` | Shows what the finger-count model believes at every report of a recording: `FILE=two_taps_diag.csv go test -run TestTrace -v` (also `FROM=` and `TO=`, in seconds). |
 | `selftest_linux.go` | `sudo tpfilter selftest`: makes a fake pad, runs the filter on it, checks what comes out. |
 | `captures/` | Labeled recordings of my pad. |
 | `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
@@ -156,10 +158,10 @@ finger in the air.
   lighter two-finger limits as soon as the pad itself counts two, and the finger-count model learns from the
   diagonal and stacked recordings of the calibration (`two_diag`, `two_diag2`, `two_stack`). On recordings the
   model did not learn from, replayed with the calibration learned from `captures/`: 15 of 18 two-finger taps
-  are seen as two fingers (11 when the model learned from side-by-side fingers only); a scroll with stacked
-  fingers is seen as two fingers 79 % of the time (56 %), a diagonal one 87 % (81 %). The price: one more
-  false two-finger start in each of the two ghost-heavy recordings below. Some taps cannot be saved: the pad
-  reports one finger for the whole tap.
+  are seen as two fingers (11 when the model learned from side-by-side fingers only, and read the reports
+  only from the start of the touch); a scroll with stacked fingers is seen as two fingers 85 % of the time
+  (56 %), a diagonal one 89 % (81 %). The price, in the two ghost-heavy recordings below: 4 and 4 false
+  two-finger starts (4 and 2). Some taps cannot be saved: the pad reports one finger for the whole tap.
 - A very short, very light two-finger stroke (about 1 mm in 0.15 s) looks like a two-finger tap and can give
   a right click.
 - In a session with many ghost fingers (about 3 per second) the filter still starts a few false two-finger

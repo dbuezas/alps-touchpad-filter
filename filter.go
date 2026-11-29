@@ -407,6 +407,54 @@ func (f *Filter) gate(now float64, frame bool) {
 	eff.prevP = st.p
 }
 
+// hmmFrame adds the clues of one report to the model's belief (hm.lp: above 0 speaks for two fingers).
+func (f *Filter) hmmFrame(now float64) {
+	st, sent, hm := &f.st, &f.sent, &f.hm
+	rawc := 0
+	for c, k := range map[uint16]int{BTN_TOOL_FINGER: 1, BTN_TOOL_DOUBLETAP: 2, BTN_TOOL_TRIPLETAP: 3, BTN_TOOL_QUADTAP: 4} {
+		if f.toolOn[c] != 0 && k > rawc {
+			rawc = k
+		}
+	}
+	if rawc == 0 {
+		rawc = 1
+	}
+	if rawc >= 2 {
+		hm.seen2 = now
+	}
+	if rawc >= 2 && sent.n == 1 {
+		f.Stats["ghosts"]++
+	}
+	band := len(f.cal.Hmm.Pb) - 1
+	for i, lim := range f.cal.Hmm.Pb {
+		if float64(st.p) < lim {
+			band = i
+			break
+		}
+	}
+	slot := 0 // second-finger slot: 0 unchanged, 1 first seen, 2 small step, 3 far jump (ghost)
+	if st.s1new && st.s1has {
+		switch {
+		case hm.s1has && float64(absI(st.s1x-hm.s1x)+absI(st.s1y-hm.s1y)) > f.far:
+			slot = 3
+		case hm.s1has:
+			slot = 2
+		default:
+			slot = 1
+		}
+		hm.s1x, hm.s1y, hm.s1has = st.s1x, st.s1y, true
+	}
+	st.s1new = false
+	pr := 1 / (1 + math.Exp(-hm.lp))
+	pr = pr*HMM_STAY + (1-pr)*(1-HMM_STAY)
+	ci := rawc
+	if ci > 3 {
+		ci = 3
+	}
+	lp := math.Log(pr/(1-pr)) + f.cal.Hmm.Count[ci-1] + f.cal.Hmm.Press[band] + f.cal.Hmm.Slot[slot]
+	hm.lp = math.Max(-12, math.Min(12, lp))
+}
+
 func (f *Filter) resetHmm() {
 	f.hm.lp, f.hm.s1has, f.hm.seen2, f.hm.low = HMM_LP0, false, 0, 0
 	f.cand.has = false
@@ -538,58 +586,20 @@ func (f *Filter) Emit(now float64, frame bool) {
 	n := sent.n
 	changed := false
 	undoHas, undox, undoy := false, 0, 0
+	// The model reads every report from the moment the pad feels something, also the ones before the touch
+	// starts here (the pressure is still rising then): a two-finger tap has only 5 or 6 reports in all.
+	if st.rawtouch == 0 {
+		f.resetHmm()
+	} else if frame {
+		f.hmmFrame(now)
+	}
 	if st.touch == 0 {
 		n = 0
-		f.resetHmm()
+		cand.has = false
 	} else {
 		if sent.n == 0 {
 			n = 1
-			f.resetHmm()
-		}
-		if frame {
-			rawc := 0
-			for c, k := range map[uint16]int{BTN_TOOL_FINGER: 1, BTN_TOOL_DOUBLETAP: 2, BTN_TOOL_TRIPLETAP: 3, BTN_TOOL_QUADTAP: 4} {
-				if f.toolOn[c] != 0 && k > rawc {
-					rawc = k
-				}
-			}
-			if rawc == 0 {
-				rawc = 1
-			}
-			if rawc >= 2 {
-				hm.seen2 = now
-			}
-			if rawc >= 2 && sent.n == 1 {
-				f.Stats["ghosts"]++
-			}
-			band := len(f.cal.Hmm.Pb) - 1
-			for i, lim := range f.cal.Hmm.Pb {
-				if float64(st.p) < lim {
-					band = i
-					break
-				}
-			}
-			slot := 0 // second-finger slot: 0 unchanged, 1 first seen, 2 small step, 3 far jump (ghost)
-			if st.s1new && st.s1has {
-				switch {
-				case hm.s1has && float64(absI(st.s1x-hm.s1x)+absI(st.s1y-hm.s1y)) > f.far:
-					slot = 3
-				case hm.s1has:
-					slot = 2
-				default:
-					slot = 1
-				}
-				hm.s1x, hm.s1y, hm.s1has = st.s1x, st.s1y, true
-			}
-			st.s1new = false
-			pr := 1 / (1 + math.Exp(-hm.lp))
-			pr = pr*HMM_STAY + (1-pr)*(1-HMM_STAY)
-			ci := rawc
-			if ci > 3 {
-				ci = 3
-			}
-			lp := math.Log(pr/(1-pr)) + f.cal.Hmm.Count[ci-1] + f.cal.Hmm.Press[band] + f.cal.Hmm.Slot[slot]
-			hm.lp = math.Max(-12, math.Min(12, lp))
+			cand.has = false
 		}
 		prob := 1 / (1 + math.Exp(-hm.lp))
 		if n == 1 {
