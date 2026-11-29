@@ -164,6 +164,19 @@ func (r *recorder) run(steps []calTask) error {
 			continue
 		}
 		fmt.Printf("recorded %-14s %6d packets\n", st.name, n)
+		// R11: a recording that is not what was asked is done again now, not found out at the end
+		if rec, err := ReadRecording(filepath.Join(r.dir, st.name+".pk")); err != nil || check(rec, episodes(rec.Reports())) != nil {
+			why := "it could not be read"
+			if err == nil {
+				why = check(rec, episodes(rec.Reports())).Error()
+			}
+			fmt.Println("again:", why)
+			r.ui.show(uiState{Colour: "red", Progress: progress, Big: "Once more, please", Small: "This task did not work: " + why + "\n\nPress SPACE to do it again.   Esc = stop."})
+			if r.ui.waitKey(-1) == "quit" {
+				return errStopped
+			}
+			continue
+		}
 		r.ui.show(uiState{Colour: "red", Progress: progress, Big: "STOP", Small: fmt.Sprintf("Task %d of %d is done. Take your hand off the pad.", i+1, len(steps))})
 		if !r.ui.pause(r.stopPause) {
 			return errStopped
@@ -250,30 +263,23 @@ func (r *recorder) task(st calTask, progress string) (int, error) {
 	fmt.Fprintf(w, "# asked: %s. %s\n# truth: %s\n# recorded: %s, %s, by tpfilter calibrate %s\n",
 		st.big, strings.ReplaceAll(st.small, "\n", " "), st.truth, time.Now().Format("2006-01-02 15:04"), r.power, version)
 	n, t0 := 0, first[0].T
-	touches, peak := 0, 0
+	var tc touchCounter
 	var doneAt time.Time // when the last wanted touch ended
+	counted := func() {
+		if tc.touches == count && count > 0 && doneAt.IsZero() {
+			doneAt = time.Now()
+		}
+	}
 	write := func(pk []TimedPacket) {
 		for _, p := range pk {
 			fmt.Fprintf(w, "%.6f %x\n", p.T-t0, p.P[:])
 			n++
-			if p.P.isPicture() {
-				continue
-			}
-			rep := p.P.position()
-			switch {
-			case rep.Z > 0:
-				peak, last = max(peak, rep.Z), rep
+			if rep, feels := tc.add(p); feels && rep.Z > 0 {
+				last = rep
 				cx, cy := min(rep.X*mapGX/(PadW+1), mapGX-1), min(rep.Y*mapGY/(PadH+1), mapGY-1)
 				cells[cy*mapGX+cx]++
-			case last.Z > 0: // one touch = pressure that was real at some time, and then none
-				if peak >= 60 {
-					touches++
-					if touches == count {
-						doneAt = time.Now()
-					}
-				}
-				peak, last = 0, Report{}
 			}
+			counted()
 		}
 	}
 	guide := calGuide[st.name]
@@ -305,7 +311,7 @@ recording:
 			}
 			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%s   %d", guide[k].text, int(guide[k].secs-e+1)), Small: st.big + "\n" + st.small + keys, Cover: cov()})
 		case count > 0:
-			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%d of %d", touches, count), Small: st.big + "\n" + st.small + "\n\nR = start this task again.", Cover: cov()})
+			r.ui.show(uiState{Colour: "green", Progress: progress, Big: fmt.Sprintf("%d of %d", tc.touches, count), Small: st.big + "\n" + st.small + "\n\nR = start this task again.", Cover: cov()})
 		default:
 			r.ui.show(uiState{Colour: "green", Progress: progress, Big: "RECORDING:  " + st.big, Small: st.small + keys, Cover: cov()})
 		}
@@ -325,6 +331,10 @@ recording:
 			}
 			write(b)
 		case <-tick.C:
+			if tc.quiet(time.Now()) {
+				last = Report{}
+			}
+			counted()
 		}
 	}
 	if err := w.Flush(); err != nil {
@@ -334,6 +344,52 @@ recording:
 		return 0, err
 	}
 	return n, os.Rename(tmp, filepath.Join(r.dir, st.name+".pk"))
+}
+
+// touchCounter counts touches as the learning step does (episodes): a touch ends when the pad felt nothing for
+// 0.06 s, and it counts when its pressure was real at some time. (Counting every report without pressure as
+// the end of a touch counted 10 taps where there were 7, and the learning step then refused the calibration.)
+type touchCounter struct {
+	touches  int
+	touching bool
+	peak     int
+	seen     float64   // the pad's time of the last packet that felt something
+	seenAt   time.Time // ... and when it came
+}
+
+func (c *touchCounter) end() {
+	if c.touching && c.peak >= 60 {
+		c.touches++
+	}
+	c.touching, c.peak = false, 0
+}
+
+// add takes a packet; for a position packet it gives its report, and if the pad felt something.
+func (c *touchCounter) add(p TimedPacket) (rep Report, feels bool) {
+	if c.touching && p.T-c.seen > 0.06 {
+		c.end()
+	}
+	if p.P.isPicture() {
+		cols := int(p.P[4]&0x7e)<<8 | int(p.P[1]&0x7f)<<2 | int(p.P[0]&0x30)>>4
+		rows := int(p.P[3]&0x70)<<4 | int(p.P[2]&0x7f)<<1 | int(p.P[4]&1)
+		feels = cols != 0 && rows != 0
+	} else {
+		rep = p.P.position()
+		feels = rep.Z > 0
+	}
+	if feels {
+		c.touching, c.seen, c.seenAt, c.peak = true, p.T, time.Now(), max(c.peak, rep.Z)
+	}
+	return rep, feels
+}
+
+// quiet ends a touch when no packet came for 0.06 s (after a lift the pad goes silent); true when one ended.
+func (c *touchCounter) quiet(now time.Time) bool {
+	if c.touching && now.Sub(c.seenAt) > 60*time.Millisecond {
+		c.end()
+		return true
+	}
+	return false
 }
 
 // pickTasks: all tasks, or only the ones named in `only` (separated by commas).

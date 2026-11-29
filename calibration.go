@@ -299,23 +299,30 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 		return prev, nil, errors.New("the two-finger recordings show no second finger")
 	}
 	// Alone: in the middle of a two-finger touch the pad sends no picture for some reports now and then, and
-	// then a picture again: the second finger was there all the time. Two more than the longest such gap end
-	// "two fingers". (A gap that is not followed by a picture is a finger that was lifted.)
-	longestAlone := 0
+	// then a picture again: mostly the second finger was there all the time, but a person also lifts one
+	// finger for a moment and puts it back (gaps of 21 and 102 reports in my calibration of 2026-11-29). Two
+	// more than 9 of 10 such gaps end "two fingers". (A gap that is not followed by a picture is a finger that
+	// was lifted; a gap before the second finger was first seen is one that had not come yet.)
+	var aloneGaps []float64
 	for _, t := range two {
 		for _, e := range t.eps {
-			run := 0
+			run, seen := 0, false // a gap counts only after the second finger was seen: before, it had not come yet
 			for _, r := range e {
 				switch {
 				case r.Pic:
-					longestAlone, run = max(longestAlone, run), 0
+					if seen && run > 0 {
+						aloneGaps = append(aloneGaps, float64(run))
+					}
+					run, seen = 0, true
 				case r.Z > 0:
 					run++
 				}
 			}
 		}
 	}
-	cal.Alone = longestAlone + 2
+	if len(aloneGaps) > 0 {
+		cal.Alone = int(percentile(aloneGaps, 0.9)) + 2
+	}
 	need(within("reports without a picture that end two fingers", float64(cal.Alone), 3, 30))
 	cal.Wait = percentile(first, 0.85) + 0.005
 	need(within("wait before a touch", cal.Wait, 0.015, 0.15))
