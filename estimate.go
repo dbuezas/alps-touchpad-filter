@@ -15,12 +15,15 @@ type Cal struct {
 	Weak   int     `json:"weak"`   // the same with weak evidence (a ghost is weak evidence, and short)
 	Hold   float64 `json:"hold"`   // seconds "two fingers" lasts without new evidence: the pad loses a finger this long
 	Wait   float64 `json:"wait"`   // seconds between a contact and its touch on the virtual pad
+
+	Motion MotionCal `json:"motion"`
 }
 
 // State is what the virtual pad shows.
 type State struct {
 	Touch   bool
-	Fingers int // 1 or 2 while Touch
+	Fingers int     // 1 or 2 while Touch
+	X, Y    float64 // one position, also with two fingers
 }
 
 // contact is one stay of fingers on the pad.
@@ -30,6 +33,7 @@ type contact struct {
 	two        bool    // two fingers now, or when it ended
 	lastEv     float64 // last report with any sign of a second finger
 	shown      float64 // when the virtual pad started to show it (0 = not yet)
+	motion     motion
 }
 
 type Estimator struct {
@@ -95,7 +99,7 @@ func (e *Estimator) Step(r Report) {
 		if c != nil && r.T-c.end < e.cal.Wait {
 			c.open = true // back within Wait: the same touch, and the gap was never shown
 		} else {
-			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1})
+			e.contacts = append(e.contacts, contact{start: r.T, open: true, lastEv: -1, motion: motion{cal: e.cal.Motion}})
 			c = &e.contacts[len(e.contacts)-1]
 			e.sum = 0
 		}
@@ -119,6 +123,9 @@ func (e *Estimator) Step(r Report) {
 	} else if c.two && r.T-e.lastTwo > e.cal.Hold {
 		c.two = false
 	}
+	if r.Z > 0 { // with pressure 0 the pad gives no position, or an old one
+		c.motion.step(r, c.two)
+	}
 }
 
 // At gives the state of the virtual pad for the time now.
@@ -137,10 +144,16 @@ func (e *Estimator) At(now float64) State {
 			c.shown = now
 		}
 		if c.open || now < c.shown+(c.end-c.start) {
+			s := State{Touch: true, Fingers: 1}
 			if c.two {
-				return State{Touch: true, Fingers: 2}
+				s.Fingers = 2
 			}
-			return State{Touch: true, Fingers: 1}
+			t := now
+			if !c.open { // the fingers are gone: the position stays where it was then
+				t = c.end
+			}
+			s.X, s.Y = c.motion.at(t)
+			return s
 		}
 		e.contacts = e.contacts[1:]
 	}
