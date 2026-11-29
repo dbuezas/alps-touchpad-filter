@@ -19,7 +19,7 @@ var testCal = func() Cal {
 // fails when one gets worse. REQUIREMENTS.md says why each one is there.
 var limits = map[string]struct{ lateTwo, lostTaps, glitches int }{
 	"diag": {1, 0, 0}, "side": {2, 0, 1}, "stack": {2, 0, 2}, "ghosts_two": {1, 0, 0}, "hscroll": {2, 0, 0}, "one": {0, 0, 2},
-	"taps_diag": {0, 1, 0}, "taps_side_two": {0, 2, 0}, "drift45": {0, 0, 1},
+	"taps_diag": {0, 1, 0}, "taps_side_two": {0, 2, 0}, "drift45": {0, 0, 1}, "noscroll45": {1, 0, 4},
 }
 
 // StillPath: R13 is not met on drift45: with the fingers still the pad's position goes 5483 units in 14 s and the
