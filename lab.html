@@ -1,0 +1,107 @@
+<!doctype html><html><head><meta charset="utf-8"><title>tpfilter lab</title>
+<style>
+:root{--bg:#fafafa;--fg:#1c1c1c;--mut:#777;--grid:#ddd;--x:#1f6fd0;--y:#c2410c;--both:#111;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--panel:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#e8e8e8;--mut:#999;--grid:#333;--x:#6fb0ff;--y:#ffa066;--both:#fff;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24;--panel:#1d1d1d}}
+body{background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif;margin:16px}
+h1{font-size:18px;margin:0 0 4px}p{margin:4px 0;color:var(--mut)}
+#top{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin:12px 0}
+canvas{border:1px solid var(--grid);background:var(--panel);border-radius:6px;max-width:100%}
+#info{font:14px/1.6 ui-monospace,Menlo,monospace;white-space:pre;width:520px;height:13em;overflow:hidden}
+#verdict{font:700 40px system-ui;margin:0 0 8px;height:48px;white-space:nowrap}
+#saved,#t_msg{display:inline-block;min-height:1.4em}
+#top{flex-wrap:nowrap}
+button,input{font:inherit;padding:5px 10px;border:1px solid var(--grid);background:var(--panel);color:var(--fg);border-radius:6px}
+button{cursor:pointer}input{width:300px}
+.key span{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin:0 4px 0 12px;border-radius:2px}
+</style></head><body>
+<h1>tpfilter lab: what the pad sends and what the filter makes of it</h1>
+<p>Blue columns and orange rows = the pad's picture. Black = where they cross. Red dot = the pad's exact position. Green ring = the position the filter gives to the desktop. <span id="conn"></span></p>
+<div id="top"><canvas id="pad" width="600" height="440"></canvas>
+<div><div id="verdict">-</div><div id="info"></div>
+<p id="live"><b>Press any key</b> when something goes wrong: the page asks what you saw and saves the last minute of touching. <button id="pause">Pause</button></p>
+<p id="tune">Dead zone, in units (counts from the next touch): one finger <input id="t_still1" style="width:60px"> two fingers <input id="t_still2" style="width:60px">
+ <button id="t_apply">Apply</button> <button id="t_reset">Back to the calibration</button> <span id="t_msg"></span></p>
+<p id="replay" style="display:none"><button id="play">Play</button> <button id="back">&lt;</button> <button id="fwd">&gt;</button> <input id="pos" type="range" min="0" value="0" style="width:420px"> <span id="when"></span><br>Arrow keys: one report back or on. Space: play or stop.</p><p id="saved"></p></div></div>
+<p class="key">Last reports, new on the right:<span style="background:var(--x)"></span>columns<span style="background:var(--y)"></span>rows<span style="background:#e11d48"></span>pad's position<span style="background:var(--ok)"></span>filter's output / followed<span style="background:var(--warn)"></span>between two blobs<span style="background:var(--bad)"></span>jump, not followed<span style="background:var(--mut)"></span>no pressure, not used</p>
+<canvas id="c" width="1240" height="560"></canvas>
+<script>
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const pad=document.getElementById('pad'),pg=pad.getContext('2d'),c=document.getElementById('c'),g=c.getContext('2d');
+const N=220,W=5,R=7,LEFT=130;let hist=[],cur=null,paused=false,dirty=true,last=0;
+const bits=(m,n)=>{let s='';for(let i=0;i<n;i++)s+=m>>i&1?'#':'.';return s};
+function drawPad(){const f=cur,cw=40,ch=40;pg.clearRect(0,0,600,440);
+  for(let i=0;i<15;i++)for(let j=0;j<11;j++){const bx=f&&f.ColBits>>i&1,by=f&&f.RowBits>>(10-j)&1;
+    pg.globalAlpha=bx&&by?1:(bx||by)?.28:1;pg.fillStyle=bx&&by?css('--both'):bx?css('--x'):by?css('--y'):css('--panel');
+    pg.fillRect(i*cw+1,j*ch+1,cw-2,ch-2);pg.globalAlpha=1;pg.strokeStyle=css('--grid');pg.strokeRect(i*cw+.5,j*ch+.5,cw,ch);}
+  const v=document.getElementById('verdict'),info=document.getElementById('info');
+  if(!f||(!f.contact&&!f.out.Touch)){v.textContent='no touch';v.style.color=css('--mut');info.textContent='';return}
+  if(f.Z>0){pg.fillStyle='#e11d48';pg.beginPath();pg.arc(f.X/2000*600,f.Y/1400*440,6,0,7);pg.fill();}
+  if(f.out.Touch){pg.strokeStyle=css('--ok');pg.lineWidth=3;pg.beginPath();pg.arc(f.out.X/2000*600,f.out.Y/1400*440,14,0,7);pg.stroke();pg.lineWidth=1;}
+  v.textContent=!f.out.Touch?'contact, not shown yet':f.out.Glide?'gliding':f.out.Fingers==2?'TWO fingers':'one finger';v.style.color=css(f.out.Fingers==2?'--ok':'--fg');
+  info.textContent=`pad      x ${f.X}  y ${f.Y}  pressure ${f.Z}\n`+
+    (f.Pic?`picture  X ${bits(f.ColBits,15)}\n         Y ${bits(f.RowBits,11)}\n`:`picture  none\n\n`)+
+    `second finger: this report ${['no sign','weak sign','strong sign'][f.ev]}, sum ${f.sum.toFixed(2)} (1 = two)\n`+
+    `position x: ${f.did[0]||'-'}   y: ${f.did[1]||'-'}\n`+
+    `counted ${f.weight>1.05?(1/f.weight*100).toFixed(0)+' % (pressure changing)':'in full'}\n`+
+    `output   `+(f.out.Touch?`x ${f.out.X.toFixed(0)}  y ${f.out.Y.toFixed(0)}  (${(f.out.X-f.X).toFixed(0)}, ${(f.out.Y-f.Y).toFixed(0)} from the pad)`:'-');}
+function drawStrip(){const w=c.width,H=c.height;g.clearRect(0,0,w,H);g.font='11px system-ui';
+  const rx=10,ry=rx+15*R+8,rz=ry+11*R+12,rf=rz+50,rd=rf+26,px=rd+46,py=px+110,PH=90,SC=PH/2/60; // plots: +-60 units
+  const mut=css('--mut'),fg=css('--fg'),gr=css('--grid'),ok=css('--ok'),bad=css('--bad'),warn=css('--warn');
+  g.fillStyle=mut;g.fillText('columns',4,rx+10);g.fillText('rows',4,ry+10);g.fillText('pressure',4,rz+28);g.fillText('fingers shown',4,rf+14);
+  g.fillText('position x did',4,rd+10);g.fillText('position y did',4,rd+24);g.fillText('x: pad and output',4,px+PH/2-4);g.fillText('(+-60 units)',4,px+PH/2+10);g.fillText('y: pad and output',4,py+PH/2-4);g.fillText('(+-60 units)',4,py+PH/2+10);
+  for(const y of [px,px+PH/2,px+PH,py,py+PH/2,py+PH]){g.strokeStyle=gr;g.beginPath();g.moveTo(LEFT,y+.5);g.lineTo(w,y+.5);g.stroke();}
+  const col={followed:ok,jump:bad,between:warn,'no pressure':mut};let cx=null,cy=null;
+  const live=hist.filter(f=>!f.gap&&f.Z>0);if(live.length){const l=live[live.length-1];cx=l.X;cy=l.Y;}
+  let pr=null,po=null;
+  hist.forEach((f,i)=>{const x=LEFT+(N-hist.length+i)*W;
+    if(f.gap){g.fillStyle=gr;g.fillRect(x+W/2,rx,1,py+PH-rx);pr=po=null;return}
+    if(f.Pic){g.fillStyle=css('--x');for(let b=0;b<15;b++)if(f.ColBits>>b&1)g.fillRect(x,rx+b*R,W-1,R-1);g.fillStyle=css('--y');for(let b=0;b<11;b++)if(f.RowBits>>b&1)g.fillRect(x,ry+(10-b)*R,W-1,R-1);}
+    g.fillStyle=fg;const h=f.Z*44/127;g.fillRect(x,rz+44-h,W-1,Math.max(h,1));
+    if(f.out.Touch){g.fillStyle=f.out.Fingers==2?ok:mut;g.fillRect(x,rf+18-f.out.Fingers*8,W-1,f.out.Fingers*8);}
+    for(let d=0;d<2;d++)if(f.did[d]){g.fillStyle=col[f.did[d]]||gr;g.fillRect(x,rd+d*14,W-1,11);}
+    const clip=(v,base)=>base+PH/2-Math.max(-PH/2,Math.min(PH/2,v*SC));
+    const line=(a,b,color)=>{g.strokeStyle=color;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();};
+    const r=f.Z>0?[x+W/2,clip(f.X-cx,px),clip(-(f.Y-cy),py)]:null,o=f.out.Touch?[x+W/2,clip(f.out.X-cx,px),clip(-(f.out.Y-cy),py)]:null;
+    if(r&&pr){line([pr[0],pr[1]],[r[0],r[1]],'#e11d48');line([pr[0],pr[2]],[r[0],r[2]],'#e11d48');}
+    if(o&&po){g.lineWidth=2;line([po[0],po[1]],[o[0],o[1]],ok);line([po[0],po[2]],[o[0],o[2]],ok);g.lineWidth=1;}
+    pr=r;po=o;});}
+function frame(){if(dirty&&!paused){drawPad();drawStrip();dirty=false}
+  if(cur&&performance.now()-last>400&&!paused&&!SHOTS){cur=null;dirty=true}requestAnimationFrame(frame)}
+const SHOTS=null;
+if(SHOTS){ // a recording: go through it by hand
+  document.getElementById('live').style.display='none';document.getElementById('replay').style.display='';
+  document.getElementById('conn').textContent='Recording: '+SHOTS.length+' reports.';
+  const pos=document.getElementById('pos');pos.max=SHOTS.length-1;let timer=null;
+  const go=i=>{i=Math.max(0,Math.min(SHOTS.length-1,i));pos.value=i;cur=SHOTS[i];hist=SHOTS.slice(Math.max(0,i-N+1),i+1);last=1e18;
+    document.getElementById('when').textContent=cur.T.toFixed(3)+' s  (report '+(i+1)+')';dirty=true;};
+  const play=()=>{if(timer){clearInterval(timer);timer=null}else timer=setInterval(()=>{if(+pos.value>=SHOTS.length-1){clearInterval(timer);timer=null}else go(+pos.value+1)},20);
+    document.getElementById('play').textContent=timer?'Stop':'Play';};
+  pos.oninput=()=>go(+pos.value);document.getElementById('play').onclick=play;
+  document.getElementById('back').onclick=()=>go(+pos.value-1);document.getElementById('fwd').onclick=()=>go(+pos.value+1);
+  document.onkeydown=e=>{if(e.key=='ArrowLeft')go(+pos.value-1);else if(e.key=='ArrowRight')go(+pos.value+1);else if(e.key==' ')play();else return;e.preventDefault();};
+  go(0);
+  document.getElementById('tune').style.display='none';
+}else{
+const names=['still1','still2'];
+const showTune=v=>{for(const n of names)document.getElementById('t_'+n).value=v[n];};
+const tune=async q=>{const r=await fetch('/tune'+q,{method:q?'POST':'GET'});const v=await r.json();showTune(v);
+  if(q)document.getElementById('t_msg').textContent='set: lift the finger and touch again';};
+tune('');
+document.getElementById('t_apply').onclick=()=>tune('?'+names.map(n=>n+'='+encodeURIComponent(document.getElementById('t_'+n).value)).join('&'));
+document.getElementById('t_reset').onclick=()=>tune('?reset=1');
+const es=new EventSource('/events');
+es.onopen=()=>document.getElementById('conn').textContent='Connected.';
+es.onerror=()=>document.getElementById('conn').textContent='Not connected: the filter is not running with --lab.';
+es.onmessage=e=>{if(paused)return;const f=JSON.parse(e.data);
+  if(!f.contact&&!f.out.Touch&&!f.Z&&!f.Pic){if(hist.length&&!hist[hist.length-1].gap){hist.push({gap:1});if(hist.length>N)hist.shift();dirty=true}return}
+  cur=f;last=performance.now();hist.push(f);if(hist.length>N)hist.shift();dirty=true};
+document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Continue':'Pause'};
+// A key: the page stops where it is, asks what went wrong, and saves. The pad sends nothing while nobody touches
+// it, so what is saved is the time before the key.
+document.onkeydown=async e=>{if(e.repeat||['Shift','Control','Alt','Meta'].includes(e.key)||e.target.tagName=='INPUT')return;e.preventDefault();
+  const was=paused;paused=true;const note=window.prompt('What went wrong? (Cancel = save nothing)');
+  if(note!==null){const r=await fetch('/save?note='+encodeURIComponent(note),{method:'POST'});document.getElementById('saved').textContent=await r.text();}
+  paused=was;dirty=true;};
+}
+frame();
+</script></body></html>
