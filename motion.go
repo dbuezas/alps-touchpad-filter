@@ -6,10 +6,13 @@ import "math"
 
 // MotionCal: the numbers of the Kalman filter. The calibration measures them.
 type MotionCal struct {
-	Noise1 float64    `json:"noise1"` // noise of the exact position with one finger, in units
-	Noise2 float64    `json:"noise2"` // the same with two fingers
-	Accel1 float64    `json:"accel1"` // how fast one finger changes its speed, in units per second squared (measured, not chosen)
-	Accel2 float64    `json:"accel2"` // the same for two fingers
+	Noise1 float64 `json:"noise1"` // noise of the exact position with one finger, in units
+	Noise2 float64 `json:"noise2"` // the same with two fingers
+	// A finger is calm (still, or moving evenly) or agile (starting, stopping, turning). How fast it changes its
+	// speed in each, in units per second squared, and how long it stays the one or the other, in seconds.
+	Calm   float64    `json:"calm"`
+	Agile  float64    `json:"agile"`
+	Regime float64    `json:"regime"`
 	Still  float64    `json:"still"`  // how far the position wanders while two fingers do not move
 	Press1 float64    `json:"press1"` // change of the pressure from one report to the next while one finger rests
 	Press2 float64    `json:"press2"` // the same with two fingers: their pressure is much less steady
@@ -21,43 +24,110 @@ type MotionCal struct {
 	Lag2   float64    `json:"lag2"`   // the same with two fingers: the reports come half as often
 }
 
-// axis is the Kalman filter of one axis: position and speed, with their uncertainty.
-type axis struct {
+// model is one Kalman filter of one axis: position and speed, with their uncertainty.
+type model struct {
 	x, v          float64
 	pxx, pxv, pvv float64
-	off           float64 // what was added to the pad's position to keep the output in one piece
+}
+
+// axis follows a finger on one axis with two models of it at once: a calm finger, which hardly changes its
+// speed (still, or moving evenly), and an agile one (starting, stopping, turning). After each report the two
+// are weighed by how well each one predicted it, and the position is their mix.
+//
+// One model alone cannot do both: with one number for "how fast a finger changes its speed" it either
+// follows the pad's noise while the finger is still, or is behind when the finger starts. The noise of a still
+// finger looks like an acceleration as large as a moving finger's (measured: 44000 against 47000 units per
+// second squared), so one filter cannot tell them apart; over a few reports the two models can.
+type axis struct {
+	m    [2]model   // calm, agile
+	w    [2]float64 // how much each one counts (they add up to 1)
+	x, v float64    // the mix
+	pxx  float64    // how unsure the mixed position is
+	off  float64    // what was added to the pad's position to keep the output in one piece
 }
 
 func (a *axis) start(z float64, noise float64) {
-	*a = axis{x: z, pxx: noise * noise, pvv: 1e6}
+	one := model{x: z, pxx: noise * noise, pvv: 1e6}
+	*a = axis{m: [2]model{one, one}, w: [2]float64{0.5, 0.5}}
+	a.mix()
 }
 
-// predict moves the state dt seconds on. A finger changes its speed at random: that is the model.
-func (a *axis) predict(dt, accel float64) {
-	q := accel * accel
-	a.x += a.v * dt
-	a.pxx += dt*(2*a.pxv+dt*a.pvv) + q*dt*dt*dt*dt/4
-	a.pxv += dt*a.pvv + q*dt*dt*dt/2
-	a.pvv += q * dt * dt
-}
-
-// update takes the pad's position z with its noise. With two fingers (jump > 0), a step far outside what the
-// filter expects is the exact position going over to the other finger: the filter does not follow it, the
-// output goes on from where it was. With one finger there is no other finger: every position is followed, so
-// the output can never stay away from the pad's position (R14). A fast move is far outside what the filter
-// expects too; taken for a jump, it left the output 100 units and more behind for the rest of the touch.
-func (a *axis) update(z, noise, jump float64) (followed bool) {
-	innov := z + a.off - a.x
-	s := a.pxx + noise*noise
-	if jump > 0 && innov*innov > jump*jump*s {
-		a.off -= innov
-		return false
+// mix makes the position, the speed and the uncertainty of both models together.
+func (a *axis) mix() {
+	a.x = a.w[0]*a.m[0].x + a.w[1]*a.m[1].x
+	a.v = a.w[0]*a.m[0].v + a.w[1]*a.m[1].v
+	a.pxx = 0
+	for j := range a.m {
+		d := a.m[j].x - a.x
+		a.pxx += a.w[j] * (a.m[j].pxx + d*d)
 	}
-	kx, kv := a.pxx/s, a.pxv/s
-	a.x += kx * innov
-	a.v += kv * innov
-	a.pxx, a.pxv, a.pvv = a.pxx-kx*a.pxx, a.pxv-kx*a.pxv, a.pvv-kv*a.pxv
-	return true
+}
+
+// predict moves the state dt seconds on. Before that, each model takes over a part of the other one, as much
+// as the finger may have changed between calm and agile since the last report (it stays what it is with the
+// chance "stay"): so a model that was wrong for a while starts again from where the other one is.
+func (a *axis) predict(dt float64, accel [2]float64, stay float64) {
+	c := [2]float64{stay*a.w[0] + (1-stay)*a.w[1], (1-stay)*a.w[0] + stay*a.w[1]}
+	var next [2]model
+	for j := range next {
+		wi := [2]float64{(1 - stay) * a.w[0] / c[j], (1 - stay) * a.w[1] / c[j]}
+		wi[j] = stay * a.w[j] / c[j]
+		n := &next[j]
+		n.x = wi[0]*a.m[0].x + wi[1]*a.m[1].x
+		n.v = wi[0]*a.m[0].v + wi[1]*a.m[1].v
+		for i := range a.m {
+			dx, dv := a.m[i].x-n.x, a.m[i].v-n.v
+			n.pxx += wi[i] * (a.m[i].pxx + dx*dx)
+			n.pxv += wi[i] * (a.m[i].pxv + dx*dv)
+			n.pvv += wi[i] * (a.m[i].pvv + dv*dv)
+		}
+		// a finger changes its speed at random, by accel: that is the model
+		q := accel[j] * accel[j]
+		n.x += n.v * dt
+		n.pxx += dt*(2*n.pxv+dt*n.pvv) + q*dt*dt*dt*dt/4
+		n.pxv += dt*n.pvv + q*dt*dt*dt/2
+		n.pvv += q * dt * dt
+	}
+	a.m, a.w = next, c
+	a.mix()
+}
+
+// update takes the pad's position z with its noise, and gives how well the filter expected it (the log of the
+// chance of z: the calibration looks for the numbers that make it large). With two fingers (jump > 0), a step
+// far outside what the filter expects is the exact position going over to the other finger: the filter does
+// not follow it, the output goes on from where it was. With one finger there is no other finger: every position
+// is followed, so the output can never stay away from the pad's position (R14).
+func (a *axis) update(z, noise, jump float64) (followed bool, logLike float64) {
+	z += a.off
+	if d := z - a.x; jump > 0 && d*d > jump*jump*(a.pxx+noise*noise) {
+		a.off -= d
+		return false, 0
+	}
+	var like [2]float64
+	for j := range a.m {
+		m := &a.m[j]
+		innov, s := z-m.x, m.pxx+noise*noise
+		like[j] = math.Exp(-innov*innov/(2*s)) / math.Sqrt(2*math.Pi*s)
+		kx, kv := m.pxx/s, m.pxv/s
+		m.x += kx * innov
+		m.v += kv * innov
+		m.pxx, m.pxv, m.pvv = m.pxx-kx*m.pxx, m.pxv-kx*m.pxv, m.pvv-kv*m.pxv
+	}
+	total := max(like[0]*a.w[0]+like[1]*a.w[1], 1e-300)
+	a.w[0] = min(max(like[0]*a.w[0]/total, 1e-6), 1-1e-6) // never quite 0: a model that counts nothing cannot come back
+	a.w[1] = 1 - a.w[0]
+	a.mix()
+	return true, math.Log(total)
+}
+
+// hold: this report says nothing about where the finger is on this axis. The position stays, and the speed is
+// not known any more. (Going on with the old speed made the output run off the pad, when the pad gave no
+// usable position for a while: recording drift45.)
+func (a *axis) hold() {
+	for j := range a.m {
+		a.m[j].v, a.m[j].pxv, a.m[j].pvv = 0, 0, 1e6
+	}
+	a.mix()
 }
 
 // motion follows one contact.
@@ -75,19 +145,12 @@ type motion struct {
 	weight  float64    // how many times less than normal the last position counted, because the pressure changed
 }
 
-// hold: this report says nothing about where the finger is on this axis. The position stays, and the speed is
-// not known any more. (Going on with the old speed made the output run off the pad, when the pad gave no
-// usable position for a while: recording drift45.)
-func (a *axis) hold() {
-	a.v, a.pxv, a.pvv = 0, 0, 1e6
-}
-
 // step takes one report.
 func (m *motion) step(r Report, two bool) {
 	pos := [2]float64{float64(r.X), float64(r.Y)}
-	noise, press, accel := m.cal.Noise1, m.cal.Press1, m.cal.Accel1
+	noise, press := m.cal.Noise1, m.cal.Press1
 	if two {
-		noise, press, accel = m.cal.Noise2, m.cal.Press2, m.cal.Accel2
+		noise, press = m.cal.Noise2, m.cal.Press2
 	}
 	// A position needs pressure. With two fingers the pad's pressure falls to almost nothing in some reports,
 	// and the position of such a report is somewhere between the fingers.
@@ -136,13 +199,13 @@ func (m *motion) step(r Report, two bool) {
 			m.did[i] = "between"
 			continue
 		}
-		m.ax[i].predict(dt, accel)
+		m.ax[i].predict(dt, [2]float64{m.cal.Calm, m.cal.Agile}, math.Exp(-dt/m.cal.Regime))
 		m.did[i] = "jump"
 		jump := m.cal.Jump
 		if !two {
 			jump = 0
 		}
-		if m.ax[i].update(pos[i], m.weight*noise, jump) {
+		if followed, _ := m.ax[i].update(pos[i], m.weight*noise, jump); followed {
 			m.did[i] = "followed"
 		}
 	}

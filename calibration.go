@@ -58,6 +58,37 @@ func widest(bits int) (w int) {
 	return
 }
 
+// expected says how well a position filter with these numbers expects the positions of one finger: the mean
+// log of the chance it gave, before each report, to the position that came.
+func expected(eps [][]Report, cal MotionCal) float64 {
+	var sum, n float64
+	for _, e := range eps {
+		var ax [2]axis
+		started, last := false, 0.0
+		for _, r := range e {
+			if r.Z == 0 || r.Pic {
+				started = false // a hole: start again after it
+				continue
+			}
+			pos := [2]float64{float64(r.X), float64(r.Y)}
+			for i := range ax {
+				if !started {
+					ax[i].start(pos[i], cal.Noise1)
+					continue
+				}
+				ax[i].predict(r.T-last, [2]float64{cal.Calm, cal.Agile}, math.Exp(-(r.T-last)/cal.Regime))
+				_, l := ax[i].update(pos[i], cal.Noise1, 0)
+				sum, n = sum+l, n+1
+			}
+			started, last = true, r.T
+		}
+	}
+	if n == 0 {
+		return math.Inf(-1)
+	}
+	return sum / n
+}
+
 // stillWander: how far the position goes from its mean while the fingers do not move (it stays within Still for
 // 20 reports): the distance that 99 of 100 reports stay within. 0 when the recordings have no such time.
 func stillWander(eps [][]Report) float64 {
@@ -282,20 +313,12 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 		noise := 1.4826 * percentile(dd, 0.5) / math.Sqrt(6)
 		press := max(percentile(dz, 0.9), 1)
 		lag := percentile(dt, 0.5)
-		// How fast a finger changes its speed: what is left of the changes of the step when the noise is
-		// taken out (a change of the step is 6 times the noise squared, plus acceleration * time squared).
-		var sq float64
-		for _, v := range dd {
-			sq += v * v
-		}
-		accel := math.Sqrt(max(sq/float64(len(dd))-6*noise*noise, 0)) / (lag * lag)
-		need(within("how fast a finger changes its speed", accel, 2000, 500000))
 		need(within("noise of the position", noise, 0.2, 40))
 		need(within("time between reports", lag, 0.004, 0.05))
 		if i == 0 {
-			m.Noise1, m.Press1, m.Lag1, m.Accel1 = noise, press, lag, accel
+			m.Noise1, m.Press1, m.Lag1 = noise, press, lag
 		} else {
-			m.Noise2, m.Press2, m.Lag2, m.Accel2 = noise, press, lag, accel
+			m.Noise2, m.Press2, m.Lag2 = noise, press, lag
 			// How far the position goes from its mean while two fingers are still: the output must not move then.
 			if still := stillWander(group2reports(group)); still > 0 {
 				m.Still = still
@@ -308,6 +331,27 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 	if err := errors.Join(errs...); err != nil {
 		return prev, nil, err
 	}
+
+	// The finger itself: how noisy its position is, how fast it changes its speed when calm and when agile, and
+	// how long it stays the one or the other. No rule says which report is calm: the numbers taken are the
+	// ones with which the filter expects the one-finger recordings best (it predicts each next report, and
+	// the chance it gave to what then came is the measure).
+	best := math.Inf(-1)
+	found := *m
+	for _, noise := range []float64{1, 1.5, 2, 3, 4, 6, 9} {
+		for _, calm := range []float64{300, 1000, 3000, 10000} {
+			for _, agile := range []float64{30000, 60000, 120000, 250000, 500000} {
+				for _, regime := range []float64{0.1, 0.3, 1, 3} {
+					try := *m
+					try.Noise1, try.Calm, try.Agile, try.Regime = noise, calm, agile, regime
+					if l := expected(group2reports(one), try); l > best {
+						best, found = l, try
+					}
+				}
+			}
+		}
+	}
+	*m = found
 
 	// The last check (R11): the filter with the new numbers, on the same recordings. One finger must never
 	// be two, and every tap must be one touch.
