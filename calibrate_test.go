@@ -12,10 +12,11 @@ import (
 	"time"
 )
 
-// The learning step must find the same numbers as the Python trainer it was ported from. The golden file
-// was made with that trainer (analysis/train.py, in the git history) before it was removed.
+// The learning step must keep finding the known numbers. The golden file first came from the Python trainer
+// this was ported from (analysis/train.py, in the git history). Its "hmm" part is from this trainer since the
+// finger-count model also learns from the diagonal and stacked two-finger recordings.
 // Whole numbers must be equal; the others may differ by 1e-9 (the logarithm's last digit).
-func TestTrainMatchesPython(t *testing.T) {
+func TestTrainMatchesGolden(t *testing.T) {
 	cal, err := trainCalibration("captures")
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func TestTrainMatchesPython(t *testing.T) {
 		}
 	}
 	cmp("", a, b)
-	t.Logf("largest difference to the Python numbers: %g", worst)
+	t.Logf("largest difference to the known numbers: %g", worst)
 	// the file the calibration writes must be one the filter can read
 	tmp := t.TempDir() + "/cal.json"
 	if err := writeCalibration(cal, tmp); err != nil {

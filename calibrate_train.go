@@ -324,6 +324,9 @@ func trimTouches(fr []frame) []frame {
 var (
 	oneKinds = []string{"one_normal", "one_strokes", "taps"} // recordings with one finger only
 	twoKinds = []string{"two_still", "two_slow", "two_side"} // two fingers on the pad (the ends of each touch are cut off)
+	// two fingers diagonal, or one above the other: the pad then reports a lower pressure than for one finger.
+	// The finger-count model learns from these too, when they were recorded (older calibrations have none).
+	twoOdd = []string{"two_diag", "two_diag2", "two_stack"}
 )
 
 // trainClues counts how often each clue value occurs with one and with two fingers and returns, for each
@@ -331,7 +334,7 @@ var (
 func trainClues(rec *recordings, bands []int, pMin int) [3][]float64 {
 	sizes := [3]int{3, len(bands), 4}
 	var cnt [2][3][]float64
-	for lab, kinds := range [2][]string{oneKinds, twoKinds} {
+	for lab, kinds := range [2][]string{oneKinds, append(append([]string{}, twoKinds...), twoOdd...)} {
 		for k := range sizes {
 			cnt[lab][k] = make([]float64, sizes[k])
 		}

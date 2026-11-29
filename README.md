@@ -123,8 +123,14 @@ gives one static program. GitHub builds it on every push; a tag `v*` makes a rel
 | `captures/` | Labeled recordings of my pad. |
 | `extras/` | My own laptop's Xorg settings, and a libinput quirk that makes my pad a plain one-finger pad when the filter is not running. |
 
-The first version was in Python. The Go filter gives exactly the same output on all recordings (82 325
-events), and the Go learning step gives the same numbers.
+The first version was in Python. At the port, the Go filter gave exactly the same output on all recordings
+(82 325 events), and the Go learning step gave the same numbers.
+
+Tried and dropped: the time between two reports as a clue for the finger count. My pad reports every 10 ms
+with one finger and every 20 ms with two, also when its finger count says one. But in a session with ghost
+fingers it reports every 20 ms for long stretches with one finger too (39 % and 68 % of the intervals in
+`one_normal.1` and `one_strokes.1`), so the clue gave 8 and 4 false two-finger starts there in place of 4
+and 3, for one more tap of 18.
 
 On my recordings the filter starts no two-finger gesture in one-finger use when there are no ghosts,
 detects all two-finger swipes with the fingers side by side (median 40 ms after the touch), and ignores a
@@ -135,10 +141,13 @@ finger in the air.
 - Two-finger scrolling can never be as smooth as on a modern pad: the hardware gives one position at 34 Hz.
 - **Two fingers work best side by side.** With the fingers diagonal, or one above the other, the pad
   reports a lower pressure than for one finger and its finger count flickers. The filter then uses the
-  lighter two-finger limits as soon as the pad itself counts two. With my calibration and the real libinput
-  (`tpfilter libinput-check`): 11 of 18 two-finger taps give a right click (8 before); a diagonal scroll is
-  seen as two fingers 78 % of the time (44 % before). Some taps cannot be saved: the pad reports one finger
-  for the whole tap.
+  lighter two-finger limits as soon as the pad itself counts two, and the finger-count model learns from the
+  diagonal and stacked recordings of the calibration (`two_diag`, `two_diag2`, `two_stack`). On recordings the
+  model did not learn from, replayed with the calibration learned from `captures/`: 15 of 18 two-finger taps
+  are seen as two fingers (11 when the model learned from side-by-side fingers only); a scroll with stacked
+  fingers is seen as two fingers 79 % of the time (56 %), a diagonal one 87 % (81 %). The price: one more
+  false two-finger start in each of the two ghost-heavy recordings below. Some taps cannot be saved: the pad
+  reports one finger for the whole tap.
 - A very short, very light two-finger stroke (about 1 mm in 0.15 s) looks like a two-finger tap and can give
   a right click.
 - In a session with many ghost fingers (about 3 per second) the filter still starts a few false two-finger
