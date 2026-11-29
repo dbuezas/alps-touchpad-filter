@@ -298,6 +298,25 @@ func Learn(prev Cal, recs []*Recording) (cal Cal, notes []string, err error) {
 	if len(first) < 5 {
 		return prev, nil, errors.New("the two-finger recordings show no second finger")
 	}
+	// Alone: in the middle of a two-finger touch the pad sends no picture for some reports now and then, and
+	// then a picture again: the second finger was there all the time. Two more than the longest such gap end
+	// "two fingers". (A gap that is not followed by a picture is a finger that was lifted.)
+	longestAlone := 0
+	for _, t := range two {
+		for _, e := range t.eps {
+			run := 0
+			for _, r := range e {
+				switch {
+				case r.Pic:
+					longestAlone, run = max(longestAlone, run), 0
+				case r.Z > 0:
+					run++
+				}
+			}
+		}
+	}
+	cal.Alone = longestAlone + 2
+	need(within("reports without a picture that end two fingers", float64(cal.Alone), 3, 30))
 	cal.Wait = percentile(first, 0.85) + 0.005
 	need(within("wait before a touch", cal.Wait, 0.015, 0.15))
 	if len(gaps) > 0 { // not the longest: once in a while one finger really is up for a moment

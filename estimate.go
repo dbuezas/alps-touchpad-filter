@@ -22,6 +22,7 @@ type Cal struct {
 	Strong int     `json:"strong"` // reports in a row with strong evidence that make "two fingers"
 	Weak   int     `json:"weak"`   // the same with weak evidence (a ghost is weak evidence, and short)
 	Hold   float64 `json:"hold"`   // seconds "two fingers" lasts without new evidence: the pad loses a finger this long
+	Alone  int     `json:"alone"`  // reports in a row without any picture that end "two fingers": the pad itself feels one contact
 	Wait   float64 `json:"wait"`   // seconds between a contact and its touch on the virtual pad
 
 	Motion MotionCal `json:"motion"`
@@ -58,6 +59,7 @@ type Estimator struct {
 	sum      float64   // evidence for a second finger, 1 = enough
 	lastTwo  float64   // last report where the evidence was enough
 	contacts []contact // the ones the virtual pad has not finished showing; the last one can be open
+	alone    int       // reports in a row with pressure and without a picture
 	caught   bool      // a new touch stopped a glide: it is shown at once, from where the glide was
 	out      State     // what At gave last
 }
@@ -152,9 +154,16 @@ func (e *Estimator) Step(r Report) {
 	if ev > 0 {
 		c.lastEv = r.T
 	}
+	// Back to one finger: the pad loses the second finger for up to Hold seconds while it still sends a picture,
+	// but when it sends none for Alone reports in a row it feels one contact only: a finger was lifted.
+	if r.Z > 0 && !r.Pic {
+		e.alone++
+	} else {
+		e.alone = 0
+	}
 	if e.sum >= 1 {
 		c.two, e.lastTwo = true, r.T
-	} else if c.two && r.T-e.lastTwo > e.cal.Hold {
+	} else if c.two && (r.T-e.lastTwo > e.cal.Hold || e.alone >= e.cal.Alone) {
 		c.two = false
 	}
 	c.motion.step(r, c.two)
